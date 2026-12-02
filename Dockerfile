@@ -10,6 +10,7 @@ ENV NODE_ENV=production PORT=8080
 WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY server ./server
+RUN chmod -R a+rX dist server
 USER node
 EXPOSE 8080
 CMD ["node", "server/index.mjs"]

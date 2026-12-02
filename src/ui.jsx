@@ -56,7 +56,14 @@ export function Dialog({ title, children, onClose, busy = false, panelClass = ''
 }
 
 export function Login({ config, onSignIn, sessionEnded }) {
-  const [server, setServer] = useState(config.servers[0] ?? '');
+  const [server, setServer] = useState(() => {
+    let previous;
+    try {
+      previous = localStorage.getItem('syncclip.last-server');
+    } catch { /* Storage can be disabled by the browser. */ }
+    if (previous && (!config.servers.length || config.servers.includes(previous))) return previous;
+    return config.servers[0] ?? '';
+  });
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -70,6 +77,9 @@ export function Login({ config, onSignIn, sessionEnded }) {
         server, username: form.get('username'), password: form.get('password'),
         remember: form.has('remember'),
       }));
+      try {
+        localStorage.setItem('syncclip.last-server', result.session.server);
+      } catch { /* Login still works without storage. */ }
       onSignIn(result.session);
     } catch (issue) {
       setError(issue.message);
@@ -86,9 +96,11 @@ export function Login({ config, onSignIn, sessionEnded }) {
         <label htmlFor="server">服务器地址</label>
         <div className="input-with-icon">
           <Globe size={19} />
-          <input id="server" list="servers" type="text" required value={server} onChange={(event) => setServer(event.target.value)}
-            spellCheck="false" autoCapitalize="none" inputMode="url" placeholder="https://clipboard.example.com" maxLength={512} />
-          <datalist id="servers">{config.servers.map((address) => <option key={address} value={address} />)}</datalist>
+          <input id="server" name="server" list={config.servers.length ? 'servers' : undefined} type="text" required value={server}
+            onChange={(event) => setServer(event.target.value)} spellCheck="false" autoCapitalize="none" autoComplete="url"
+            inputMode="url" placeholder="https://clipboard.example.com" maxLength={512} />
+          {config.servers.length > 0 &&
+            <datalist id="servers">{config.servers.map((address) => <option key={address} value={address} />)}</datalist>}
         </div>
         <label htmlFor="username">账号</label>
         <div className="input-with-icon">

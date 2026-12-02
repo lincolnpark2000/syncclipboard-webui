@@ -25,32 +25,20 @@
 ```bash
 git clone https://github.com/lincolnpark2000/syncclipboard-webui.git
 cd syncclipboard-webui
-cp .env.example .env
-```
-
-在 `.env` 设置 `SYNC_SERVER_URLS`。地址应能从 **WebUI 容器内部** 访问，可以填写局域网地址或 HTTPS 地址。若两个栈共享 Docker 网络，可填写原服务的容器服务名，并添加网络设置。
-
-```dotenv
-SYNC_SERVER_URLS=http://syncclipboard-server:5033
-WEBUI_NETWORK=syncclipboard_default
-WEBUI_NETWORK_EXTERNAL=true
-```
-
-将示例中的服务名和网络名改为自己的实际值。使用局域网或公网地址时，可以保留 `.env.example` 中的默认网络设置。
-
-```bash
 docker compose up -d --build
 ```
 
-打开 `http://<Docker 宿主机>:5034`，使用原 SyncClipboard 的账号和密码登录。若通过公网反向代理访问，请使用 HTTPS，并通过 Docker 内网或 HTTPS 连接上游服务。
+打开 `http://<Docker 宿主机>:5034`，在登录页填写 SyncClipboard 的**服务器地址、账号和密码**。服务器地址使用 WebUI 容器能访问的域名、局域网 IP 或共享 Docker 网络中的服务名。成功连接后，浏览器会记住上次填写的服务器地址。
 
 ### 在 Dockge 中部署
 
-把项目检出或解压到 Dockge 的栈根目录下，例如 `/opt/stacks/syncclipboard-webui`。在该目录中创建 `.env` 后，在 Dockge 扫描栈目录并启动这个栈。Compose 会从此目录的 Dockerfile 构建镜像。
+把项目检出或解压到 Dockge 的栈根目录下，例如 `/opt/stacks/syncclipboard-webui`。在 Dockge 扫描栈目录并启动这个栈，Compose 会从此目录的 Dockerfile 构建镜像。按需复制 `.env.example` 为 `.env` 调整端口和网络。
+
+默认部署适合私有网络。对公网开放 WebUI 时，请使用 HTTPS，并通过 `SYNC_SERVER_URLS` 限定允许连接的上游地址。上游也建议使用 HTTPS 或 Docker 内网。此前如果已设置 `SYNC_SERVER_URLS`，清空它即可在登录时自由填写地址。
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `SYNC_SERVER_URLS` | `http://syncclipboard-server:5033` | 服务器地址清单，以逗号分隔 |
+| `SYNC_SERVER_URLS` | 空 | 可选的服务器地址限制，以逗号分隔 |
 | `WEBUI_PORT` | `5034` | WebUI 对外端口 |
 | `WEBUI_BIND` | `0.0.0.0` | Docker 宿主机绑定地址 |
 | `WEBUI_NETWORK` | Compose 项目默认网络 | WebUI 连接的 Docker 网络 |

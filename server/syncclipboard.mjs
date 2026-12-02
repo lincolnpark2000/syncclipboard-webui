@@ -29,6 +29,18 @@ export function normalizeServer(value) {
   return url.href.replace(/\/+$/, '');
 }
 
+export function serverAllowlist(addresses = '') {
+  return new Set(addresses.split(',').map((url) => url.trim()).filter(Boolean).map(normalizeServer));
+}
+
+export function loginServer(address, allowedServers) {
+  const server = normalizeServer(address);
+  if (allowedServers.size && !allowedServers.has(server)) {
+    throw new ApiError(400, '此部署限制了可连接的地址，请选择列表中的服务器。');
+  }
+  return server;
+}
+
 export function recordRef(type, hash) {
   if (!types.includes(type) || !/^[a-f0-9]{64}$/i.test(hash)) {
     throw new ApiError(400, '历史记录 ID 无效。');

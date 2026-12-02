@@ -1,6 +1,6 @@
 {
   "name": "syncclipboard-webui",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -8,8 +8,11 @@
     "url": "https://github.com/lincolnpark2000/syncclipboard-webui.git"
   },
   "type": "module",
-  "engines": { "node": ">=22.12" },
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
+    "test": "node --test",
     "dev": "vite --host 127.0.0.1",
     "dev:api": "node --env-file-if-exists=.env server/index.mjs",
     "build": "vite build",

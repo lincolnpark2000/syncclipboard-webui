@@ -5,11 +5,10 @@ import { extname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { ApiError, normalizeServer, recordRef, SyncClipboard } from './syncclipboard.mjs';
+import { ApiError, loginServer, recordRef, serverAllowlist, SyncClipboard } from './syncclipboard.mjs';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
-const servers = [...new Set((process.env.SYNC_SERVER_URLS || 'http://syncclipboard-server:5033')
-  .split(',').map((url) => normalizeServer(url)))];
+const allowedServers = serverAllowlist(process.env.SYNC_SERVER_URLS);
 const uploadMB = Number(process.env.MAX_UPLOAD_MB || 128);
 if (!Number.isInteger(uploadMB) || uploadMB < 1 || uploadMB > 2048) {
   throw new Error('MAX_UPLOAD_MB must be an integer from 1 to 2048.');
@@ -97,10 +96,7 @@ function checkLoginBudget(req) {
 
 async function signIn(req, res, signal) {
   const { server: input, username, password, remember } = await readObject(req);
-  const server = normalizeServer(input);
-  if (!servers.includes(server)) {
-    throw new ApiError(400, '此服务器地址未加入 WebUI 配置，请在 Dockge 修改 SYNC_SERVER_URLS。');
-  }
+  const server = loginServer(input, allowedServers);
   if (typeof username !== 'string' || !username.trim() || username.length > 256 || username.includes(':')
     || typeof password !== 'string' || !password || password.length > 1024) {
     throw new ApiError(400, '请输入有效的 SyncClipboard 账号和密码。');
@@ -202,7 +198,7 @@ async function api(req, res, url, signal) {
   if (req.headers['sec-fetch-site'] === 'cross-site' || (!['GET', 'HEAD'].includes(method) && req.headers['x-clipboard-ui'] !== '1')) {
     throw new ApiError(403, '请求来源无效。');
   }
-  if (path === '/api/config' && method === 'GET') return json(res, { servers, uploadMB });
+  if (path === '/api/config' && method === 'GET') return json(res, { servers: [...allowedServers], uploadMB });
   if (path === '/api/session') {
     if (method === 'POST') return signIn(req, res, signal);
     if (method === 'GET') {
