@@ -1,0 +1,299 @@
+import { createReadStream, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { extname, resolve, sep } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { ApiError, normalizeServer, recordRef, SyncClipboard } from './syncclipboard.mjs';
+
+const dist = fileURLToPath(new URL('../dist/', import.meta.url));
+const servers = [...new Set((process.env.SYNC_SERVER_URLS || 'http://syncclipboard-server:5033')
+  .split(',').map((url) => normalizeServer(url)))];
+const uploadMB = Number(process.env.MAX_UPLOAD_MB || 128);
+if (!Number.isInteger(uploadMB) || uploadMB < 1 || uploadMB > 2048) {
+  throw new Error('MAX_UPLOAD_MB must be an integer from 1 to 2048.');
+}
+const uploadLimit = uploadMB * 1024 * 1024;
+const cookieName = 'syncclip_session';
+const sessions = new Map();
+const attempts = new Map();
+const day = 86_400_000;
+const loginWindow = 5 * 60_000;
+const staticTypes = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.webmanifest': 'application/manifest+json',
+  '.png': 'image/png', '.woff2': 'font/woff2',
+};
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, session] of sessions) if (session.expires <= now) sessions.delete(id);
+  for (const [ip, attempt] of attempts) if (attempt.expires <= now) attempts.delete(ip);
+}, 60_000).unref();
+
+function json(res, value, status = 200) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(value));
+}
+
+async function readObject(req, limit = 16_384) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
+    throw new ApiError(415, '请求需要使用 JSON 格式。');
+  }
+  const parts = [];
+  let length = 0;
+  for await (const part of req.iterator({ destroyOnReturn: false })) {
+    length += part.length;
+    if (length > limit) throw new ApiError(413, '提交的内容太大。');
+    parts.push(part);
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(parts).toString('utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+    return value;
+  } catch {
+    throw new ApiError(400, '请求格式无效。');
+  }
+}
+
+function sessionId(req) {
+  return /(?:^|;\s*)syncclip_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
+}
+
+function activeSession(req) {
+  const id = sessionId(req);
+  const session = sessions.get(id);
+  if (!session || session.expires <= Date.now()) {
+    sessions.delete(id);
+    return null;
+  }
+  return session;
+}
+
+function setCookie(req, res, id, maxAge) {
+  const secure = req.socket.encrypted || req.headers['x-forwarded-proto']?.split(',')[0].trim() === 'https';
+  res.setHeader('Set-Cookie', [
+    cookieName + '=' + id, 'Path=/', 'HttpOnly', 'SameSite=Strict',
+    secure && 'Secure', maxAge != null && 'Max-Age=' + maxAge,
+  ].filter(Boolean).join('; '));
+}
+
+function publicSession(session) {
+  return { server: session.server, username: session.username, capabilities: session.capabilities };
+}
+
+function checkLoginBudget(req) {
+  const ip = req.socket.remoteAddress;
+  let entry = attempts.get(ip);
+  if (!entry || entry.expires <= Date.now()) {
+    entry = { count: 0, expires: Date.now() + loginWindow };
+    if (attempts.size >= 2048) attempts.delete(attempts.keys().next().value);
+    attempts.set(ip, entry);
+  }
+  if (entry.count >= 20) throw new ApiError(429, '登录尝试过多，请稍后再试。');
+  entry.count++;
+}
+
+async function signIn(req, res, signal) {
+  const { server: input, username, password, remember } = await readObject(req);
+  const server = normalizeServer(input);
+  if (!servers.includes(server)) {
+    throw new ApiError(400, '此服务器地址未加入 WebUI 配置，请在 Dockge 修改 SYNC_SERVER_URLS。');
+  }
+  if (typeof username !== 'string' || !username.trim() || username.length > 256 || username.includes(':')
+    || typeof password !== 'string' || !password || password.length > 1024) {
+    throw new ApiError(400, '请输入有效的 SyncClipboard 账号和密码。');
+  }
+  checkLoginBudget(req);
+  const authorization = 'Basic ' + Buffer.from(username + ':' + password).toString('base64');
+  let capabilities;
+  try {
+    capabilities = await new SyncClipboard(server, authorization, signal).identify();
+  } catch (error) {
+    if (error.status !== 401) {
+      const entry = attempts.get(req.socket.remoteAddress);
+      if (entry) entry.count = Math.max(0, entry.count - 1);
+    }
+    throw error;
+  }
+  const attempt = attempts.get(req.socket.remoteAddress);
+  if (attempt) attempt.count = Math.max(0, attempt.count - 1);
+  const id = randomBytes(32).toString('hex');
+  const session = { server, username, authorization, capabilities, expires: Date.now() + (remember === true ? 7 * day : day) };
+  sessions.delete(sessionId(req));
+  if (sessions.size >= 512) sessions.delete(sessions.keys().next().value);
+  sessions.set(id, session);
+  setCookie(req, res, id, remember === true ? 7 * day / 1000 : null);
+  return json(res, { session: publicSession(session) });
+}
+
+function queryInput(query, capabilities) {
+  const page = Number(query.get('page') || 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) {
+    throw new ApiError(400, '页码无效。');
+  }
+  const search = query.get('q')?.trim();
+  if (search?.length > 300) throw new ApiError(400, '搜索关键词过长。');
+  const type = query.get('type');
+  if (type && !['Text', 'Image', 'File'].includes(type)) throw new ApiError(400, '类型筛选无效。');
+  const tag = capabilities.tags ? query.get('tag') : null;
+  if (tag?.length > 64) throw new ApiError(400, '标签过长。');
+  return { page, search, type, tag, starred: query.get('starred') === 'true', sort: query.get('sort') };
+}
+
+function updateInput(input, capabilities) {
+  const changes = {};
+  for (const key of ['starred', 'pinned', 'isDelete']) {
+    if (typeof input[key] === 'boolean') changes[key] = input[key];
+  }
+  if (capabilities.title && input.title !== undefined) {
+    if (typeof input.title !== 'string' || !input.title.trim() || input.title.trim().length > 256) {
+      throw new ApiError(400, '标题须为 1 至 256 个字符。');
+    }
+    changes.title = input.title.trim();
+  }
+  if (capabilities.tags && input.tags !== undefined) {
+    if (!Array.isArray(input.tags) || input.tags.length > 32
+      || input.tags.some((tag) => typeof tag !== 'string' || !tag.trim() || tag.trim().length > 64)) {
+      throw new ApiError(400, '最多可添加 32 个标签，每个标签须为 1 至 64 个字符。');
+    }
+    changes.tags = input.tags.map((tag) => tag.trim());
+  }
+  if (!Object.keys(changes).length) throw new ApiError(400, '没有可保存的修改。');
+  return changes;
+}
+
+function fileInput(req) {
+  let name;
+  try {
+    name = decodeURIComponent(req.headers['x-file-name'] || '');
+  } catch {
+    throw new ApiError(400, '文件名无效。');
+  }
+  if (!name.trim() || /^\.+$/.test(name) || /[<>:"/\\|?*\x00-\x1f\x7f]/.test(name)
+    || Buffer.byteLength(name) > 240 || /[ .]$/.test(name)) {
+    throw new ApiError(400, '文件名无效，请缩短文件名或移除特殊字符。');
+  }
+  const length = Number(req.headers['content-length']);
+  if (!Number.isSafeInteger(length) || length < 0) throw new ApiError(411, '无法确定上传的文件大小。');
+  if (length > uploadLimit) throw new ApiError(413, '文件超过 WebUI 的 ' + uploadMB + ' MB 限制。');
+  const type = req.headers['x-file-type'];
+  if (!['Image', 'File'].includes(type)) throw new ApiError(400, '文件类型无效。');
+  return { name, length, type };
+}
+
+async function sendAttachment(res, upstream, inline) {
+  const contentType = inline ? upstream.headers.get('content-type') : 'application/octet-stream';
+  res.setHeader('Content-Type', contentType);
+  if (!inline) {
+    const disposition = upstream.headers.get('content-disposition');
+    res.setHeader('Content-Disposition', /^attachment(?:;|$)/i.test(disposition ?? '') ? disposition : 'attachment');
+  }
+  const length = upstream.headers.get('content-length');
+  if (length && !upstream.headers.has('content-encoding')) res.setHeader('Content-Length', length);
+  if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), res);
+  else res.end();
+}
+
+async function api(req, res, url, signal) {
+  const { pathname: path, searchParams: query } = url;
+  const { method } = req;
+  if (req.headers['sec-fetch-site'] === 'cross-site' || (!['GET', 'HEAD'].includes(method) && req.headers['x-clipboard-ui'] !== '1')) {
+    throw new ApiError(403, '请求来源无效。');
+  }
+  if (path === '/api/config' && method === 'GET') return json(res, { servers, uploadMB });
+  if (path === '/api/session') {
+    if (method === 'POST') return signIn(req, res, signal);
+    if (method === 'GET') {
+      const session = activeSession(req);
+      return json(res, { session: session ? publicSession(session) : null });
+    }
+    if (method === 'DELETE') {
+      sessions.delete(sessionId(req));
+      setCookie(req, res, '', 0);
+      return json(res, { ok: true });
+    }
+  }
+  const session = activeSession(req);
+  if (!session) throw new ApiError(401, '会话已结束，请重新连接。');
+  const client = new SyncClipboard(session.server, session.authorization, signal);
+  if (path === '/api/history' && method === 'GET') return json(res, await client.history(queryInput(query, session.capabilities)));
+  if (path === '/api/statistics' && method === 'GET') return json(res, await client.statistics());
+  if (path === '/api/current' && method === 'PUT') {
+    const { text } = await readObject(req, 2_100_000);
+    if (typeof text !== 'string' || !text.trim() || text.length > 250_000) {
+      throw new ApiError(400, '请输入 1 至 250,000 个字符的文本。');
+    }
+    await client.publishText(text);
+    return json(res, { ok: true });
+  }
+  if (path === '/api/current/file' && method === 'PUT') {
+    const { name, length, type } = fileInput(req);
+    await client.upload(name, req, length, { Type: type, Text: name, Size: length });
+    return json(res, { ok: true });
+  }
+  const match = /^\/api\/history\/(Text|Image|File|Group)\/([a-fA-F0-9]{64})(?:\/(download|preview|publish))?$/.exec(path);
+  if (match) {
+    const [, type, hash, action] = match;
+    const ref = recordRef(type, hash);
+    if (!action && method === 'GET') return json(res, await client.detail(ref));
+    if (!action && method === 'PATCH') {
+      const changes = updateInput(await readObject(req), session.capabilities);
+      return json(res, await client.update(ref, changes));
+    }
+    if (action === 'publish' && method === 'POST') {
+      await client.publishRecord(ref);
+      return json(res, { ok: true });
+    }
+    if (['download', 'preview'].includes(action) && method === 'GET') {
+      const inline = action === 'preview';
+      return sendAttachment(res, await client.attachment(ref, inline), inline);
+    }
+  }
+  throw new ApiError(404, '此页面不存在。');
+}
+
+async function asset(req, res, pathname) {
+  if (pathname === '/healthz') return json(res, { status: 'ok' });
+  if (!['GET', 'HEAD'].includes(req.method)) throw new ApiError(405, '请求方法无效。');
+  const file = resolve(dist, '.' + (pathname === '/' ? '/index.html' : decodeURIComponent(pathname)));
+  const contentType = staticTypes[extname(file)];
+  if (!file.startsWith(resolve(dist) + sep) || !contentType) throw new ApiError(404, '此页面不存在。');
+  let info;
+  try {
+    info = statSync(file);
+  } catch {
+    throw new ApiError(404, pathname === '/' ? '页面尚未构建，请运行 npm run build。' : '此文件不存在。');
+  }
+  if (!info.isFile()) throw new ApiError(404, '此页面不存在。');
+  res.writeHead(200, {
+    'Content-Type': contentType, 'Content-Length': info.size,
+    'Cache-Control': pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+  });
+  if (req.method === 'HEAD') res.end();
+  else await pipeline(createReadStream(file), res);
+}
+
+const server = createServer({ requestTimeout: 600_000 }, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+  try {
+    const url = new URL(req.url, 'http://webui.local');
+    if (url.pathname.startsWith('/api/')) await api(req, res, url, controller.signal);
+    else await asset(req, res, url.pathname);
+  } catch (error) {
+    if (res.destroyed) return;
+    if (res.headersSent) return res.destroy();
+    if (!(error instanceof ApiError)) console.error('WebUI request failed:', error.code ?? error.name);
+    json(res, { error: error instanceof ApiError ? error.message : 'WebUI 暂时无法处理请求。' }, error.status || 500);
+  }
+});
+
+server.listen(Number(process.env.PORT || 8080), process.env.HOST || '0.0.0.0', () => {
+  console.log('SyncClipboard WebUI listening on port ' + server.address().port);
+});

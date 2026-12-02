@@ -1,0 +1,6 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101521; color: #ececf8; }
+body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+main { padding: 28px; text-align: center; }
+h1 { font-size: 28px; }
+p { color: #a8afc7; margin-bottom: 24px; }
+a { color: #ded7ff; background: #514496; padding: 12px 18px; border-radius: 10px; text-decoration: none; }
