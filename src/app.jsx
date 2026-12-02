@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowClockwise, ArrowDown, CaretDown, CheckCircle, ClockCounterClockwise, CloudCheck,
-  CloudSlash, Database, DeviceMobile, FunnelSimple, GearSix, Globe, MagnifyingGlass, Plus,
-  SignOut, Star, Tag, Trash, User, X,
+  CloudSlash, Database, DeviceMobile, GearSix, Globe, MagnifyingGlass, Monitor, Moon, Palette, Plus,
+  SignOut, SlidersHorizontal, Star, Sun, Tag, X,
 } from '@phosphor-icons/react';
 import { api, copyText, json, recordKey, recordUrl } from './api.js';
 import { useHistory } from './history.js';
@@ -12,15 +12,15 @@ import { Brand, Empty, IconButton, Login, Notice } from './ui.jsx';
 const views = {
   history: { label: '剪贴板历史', short: '历史', icon: ClockCounterClockwise },
   stars: { label: '收藏', short: '收藏', icon: Star },
-  trash: { label: '已删除', short: '已删除', icon: Trash },
-  settings: { label: '连接设置', short: '设置', icon: GearSix },
+  search: { label: '搜索', short: '搜索', icon: MagnifyingGlass },
+  settings: { label: '设置', short: '设置', icon: GearSix },
 };
 
 function MenuItem({ item, active, onChoose, compact }) {
   const { label, short, icon: Icon } = views[item];
   return <button type="button" className={'nav-item' + (active ? ' active' : '')} onClick={() => onChoose(item)}
     aria-current={active ? 'page' : undefined}>
-    <Icon size={compact ? 21 : 20} weight={active ? 'fill' : 'regular'} />
+    <Icon size={compact ? 22 : 20} weight={active ? 'fill' : 'regular'} />
     <span>{compact ? short : label}</span>
   </button>;
 }
@@ -29,18 +29,23 @@ function Navigation({ view, onChoose, session, online }) {
   const hostname = new URL(session.server).hostname;
   return <>
     <aside className="sidebar">
-      <Brand />
+      <Brand subtitle={null} />
       <nav aria-label="剪贴板管理" className="side-nav">
         {Object.keys(views).map((item) => <MenuItem key={item} {...{ item, onChoose }} active={item === view} />)}
       </nav>
       <button type="button" className="server-link" onClick={() => onChoose('settings')}>
         <span className={'server-light' + (online ? '' : ' disconnected')} />
-        <span><strong>{online ? '服务器已连接' : '连接不可用'}</strong><small>{hostname}</small></span>
-        <GearSix size={17} />
+        <span><strong>{online ? '已连接' : '连接不可用'}</strong><small>{hostname}</small></span>
+        <GearSix size={16} />
       </button>
     </aside>
     <nav className="bottom-nav" aria-label="移动端导航">
-      {Object.keys(views).map((item) => <MenuItem key={item} {...{ item, onChoose }} compact active={item === view} />)}
+      <div className="dock-tabs">
+        {['history', 'stars', 'settings'].map((item) =>
+          <MenuItem key={item} {...{ item, onChoose }} compact active={item === view} />)}
+      </div>
+      <IconButton icon={MagnifyingGlass} size={24} className={'dock-search' + (view === 'search' ? ' active' : '')}
+        label="搜索" aria-current={view === 'search' ? 'page' : undefined} onClick={() => onChoose('search')} />
     </nav>
   </>;
 }
@@ -49,75 +54,50 @@ function Topbar({ view, onCompose, onRefresh, busy, online }) {
   const { label, icon: ViewIcon } = views[view];
   return <header className="topbar">
     <div className="topbar-inner">
-      <div className="mobile-brand"><Brand subtitle={null} /></div>
-      <div className="topbar-title"><ViewIcon size={19} /><span>{label}</span></div>
+      <div className="topbar-title"><span className="header-icon"><ViewIcon size={19} weight="duotone" /></span><h1>{label}</h1></div>
       <div className="topbar-actions">
-        {view !== 'settings' && <IconButton icon={ArrowClockwise} className={busy ? 'refresh spinning' : 'refresh'}
+        {['history', 'stars'].includes(view) && <IconButton icon={ArrowClockwise} className={busy ? 'refresh spinning' : 'refresh'}
           label="刷新历史" onClick={onRefresh} disabled={busy} />}
-        <button className="button primary compose-button" onClick={onCompose} disabled={!online}><Plus size={20} weight="bold" /><span>发送剪贴板</span></button>
+        <button className="button primary compose-button" aria-label="发送剪贴板" onClick={onCompose} disabled={!online}>
+          <Plus size={18} weight="bold" /><span aria-hidden="true">发送</span>
+        </button>
       </div>
     </div>
   </header>;
 }
 
-function Summary({ stats, onChoose }) {
-  const number = (value) => value == null ? '—' : value.toLocaleString('zh-CN');
-  const tiles = [
-    { label: '历史记录', value: number(stats?.active), icon: ClockCounterClockwise, color: 'violet', view: 'history' },
-    { label: '已收藏', value: number(stats?.starred), icon: Star, color: 'gold', view: 'stars' },
-    { label: '附件空间', value: stats?.sizeMB == null ? '—' : displaySize(Math.round(stats.sizeMB * 1024 ** 2)),
-      icon: Database, color: 'blue', view: 'settings' },
-  ];
-  return <div className="summary">
-    {tiles.map(({ label, value, icon: Icon, color, view }) => <button type="button" className={'summary-card kind-' + color}
-      onClick={() => onChoose(view)} key={label}>
-      <span className="summary-icon"><Icon size={23} weight="duotone" /></span>
-      <span className="summary-text"><span>{label}</span><strong>{value}</strong></span>
-    </button>)}
+function SearchField({ search, onSearch, inputRef }) {
+  return <div className="input-with-icon search-field">
+    <MagnifyingGlass size={21} />
+    <input ref={inputRef} aria-label="搜索记录" placeholder="搜索文本、文件名、标题…" maxLength={300} value={search}
+      onChange={(event) => onSearch(event.target.value)} onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur();
+      }} type="search" autoFocus />
+    {search && <IconButton icon={X} size={18} label="清空搜索" onClick={() => { onSearch(''); inputRef.current?.focus(); }} />}
   </div>;
 }
 
-function Filters({ type, onType, search, onSearch, sort, onSort, tag, onTag, tagsEnabled }) {
-  const searchInput = useRef(null);
+function Filters({ type, onType, sort, onSort, tag, onTag, tagsEnabled }) {
   const [advanced, setAdvanced] = useState(false);
-  useEffect(() => {
-    function shortcut(event) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
-        event.preventDefault();
-        searchInput.current?.focus();
-      }
-    }
-    window.addEventListener('keydown', shortcut);
-    return () => window.removeEventListener('keydown', shortcut);
-  }, []);
-
-  return <section className="filters" aria-label="搜索与筛选">
+  return <section className="filters" aria-label="筛选记录">
     <div className="filter-main">
       <div className="segmented types" role="group" aria-label="筛选类型">
         {['', 'Text', 'Image', 'File'].map((value) => {
-          const Icon = value ? kinds[value].icon : FunnelSimple;
+          const Icon = value && kinds[value].icon;
           return <button type="button" className={type === value ? 'selected' : ''} aria-pressed={type === value}
-            onClick={() => onType(value)} key={value}><Icon size={16} />{value ? kinds[value].label : '全部'}</button>;
+            onClick={() => onType(value)} key={value}>{Icon && <Icon size={16} />}{value ? kinds[value].label : '全部'}</button>;
         })}
       </div>
-      <div className="search-controls">
-        <div className="input-with-icon search-field">
-          <MagnifyingGlass size={18} />
-          <input ref={searchInput} aria-label="搜索记录" placeholder="搜索文本、文件名…" maxLength={300} value={search}
-            onChange={(event) => onSearch(event.target.value)} type="search" />
-          {search && <IconButton icon={X} size={16} label="清空搜索" onClick={() => { onSearch(''); searchInput.current?.focus(); }} />}
-        </div>
-        <IconButton icon={FunnelSimple} label={advanced ? '隐藏筛选选项' : '显示筛选选项'}
-          className={'mobile-filters' + (tag || sort !== 'created' ? ' has-filter' : '')}
-          aria-expanded={advanced} aria-controls="advanced-filters" onClick={() => setAdvanced(!advanced)} />
-      </div>
+      <IconButton icon={SlidersHorizontal} className={'filter-toggle' + (advanced || tag || sort !== 'created' ? ' active' : '')}
+        label={advanced ? '隐藏筛选选项' : '显示筛选选项'} aria-expanded={advanced} aria-controls="advanced-filters"
+        onClick={() => setAdvanced(!advanced)} />
     </div>
-    <div id="advanced-filters" className={'filter-secondary' + (advanced ? ' is-expanded' : '')}>
+    {advanced && <div id="advanced-filters" className="filter-secondary">
       {tagsEnabled && <div className="input-with-icon tag-field">
-        <Tag size={15} />
-        <input aria-label="按标签筛选" placeholder="标签" maxLength={64} value={tag}
+        <Tag size={16} />
+        <input aria-label="按标签筛选" placeholder="按标签筛选" maxLength={64} value={tag}
           onChange={(event) => onTag(event.target.value)} />
-        {tag && <IconButton icon={X} size={15} label="清除标签筛选" onClick={() => onTag('')} />}
+        {tag && <IconButton icon={X} size={16} label="清除标签筛选" onClick={() => onTag('')} />}
       </div>}
       <label className="select-field">
         <span className="sr-only">排序方式</span>
@@ -126,7 +106,7 @@ function Filters({ type, onType, search, onSearch, sort, onSort, tag, onTag, tag
         </select>
         <CaretDown size={14} />
       </label>
-    </div>
+    </div>}
   </section>;
 }
 
@@ -146,7 +126,7 @@ function Timeline({ history, view, sort, search, type, tag, onOpen, onStar, onCo
   if (loading && page === 0) {
     return <div role="status" className="timeline-loading">
       <span className="sr-only">正在读取历史…</span>
-      <div className="record-grid skeletons" aria-hidden="true">{[0, 1, 2].map((key) => <div key={key}><i /><i /><i /></div>)}</div>
+      <div className="record-grid skeletons" aria-hidden="true">{[0, 1, 2, 3].map((key) => <div key={key}><i /><i /><i /></div>)}</div>
     </div>;
   }
   if (error && !records.length) {
@@ -156,14 +136,14 @@ function Timeline({ history, view, sort, search, type, tag, onOpen, onStar, onCo
   }
   if (!records.length && !more) {
     const filtered = search || type || tag;
-    return <Empty title={filtered ? '没有符合条件的记录' : view === 'stars' ? '还没有收藏' : view === 'trash' ? '没有已删除的记录' : '还没有剪贴板记录'}>
+    return <Empty title={filtered ? '没有找到记录' : view === 'stars' ? '还没有收藏' : '还没有剪贴板记录'}>
       {filtered ? '试试其他关键词或筛选条件。' : view === 'stars' ? '点击记录上的星标即可收藏。'
-        : view === 'trash' ? '支持保留删除标记的服务器会在此显示记录。' : '从已同步的设备复制内容，或在这里发送一条新记录。'}
+        : '从已连接的设备复制内容，或发送一条新记录。'}
     </Empty>;
   }
   return <div className="timeline">
     {groupRecords(records, sort).map(({ date, records: items }) => <section key={date?.toDateString() ?? 'unknown'} className="day">
-      <header className="day-heading"><h2>{dayLabel(date)}</h2><span>{items.length} 条</span></header>
+      <header className="day-heading"><h2>{dayLabel(date)}</h2></header>
       <div className="record-grid">
         {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onStar, onCopy }}
           busy={busy?.has(recordKey(record))} />)}
@@ -179,26 +159,51 @@ function Timeline({ history, view, sort, search, type, tag, onOpen, onStar, onCo
   </div>;
 }
 
+const themeOptions = [
+  { value: 'system', label: '跟随系统', icon: Monitor },
+  { value: 'light', label: '浅色', icon: Sun },
+  { value: 'dark', label: '深色', icon: Moon },
+];
+
 function Settings({ session, stats, config, online, onSignOut, install, installed }) {
+  const [appearance, setAppearance] = useState(() => document.documentElement.dataset.appearance ?? 'system');
+  const number = (value) => value == null ? '—' : value.toLocaleString('zh-CN');
   return <div className="settings-grid">
     <section className="settings-card">
-      <div className="settings-heading"><span className="summary-icon kind-violet"><Globe size={23} weight="duotone" /></span><h2>SyncClipboard 服务器</h2></div>
+      <div className="settings-heading"><span className="setting-icon kind-violet"><Palette size={20} weight="duotone" /></span><h2>外观</h2></div>
+      <div className="segmented theme-options" role="group" aria-label="颜色模式">
+        {themeOptions.map(({ value, label, icon: Icon }) => <button type="button" key={value}
+          className={appearance === value ? 'selected' : ''} aria-pressed={appearance === value} onClick={() => {
+            setAppearance(value);
+            window.dispatchEvent(new CustomEvent('syncclip:appearance', { detail: value }));
+          }}><Icon size={17} />{label}</button>)}
+      </div>
+    </section>
+    <section className="settings-card settings-connection">
+      <div className="settings-heading"><span className="setting-icon kind-violet"><Globe size={20} weight="duotone" /></span><h2>服务器连接</h2></div>
       <dl>
         <div><dt>地址</dt><dd>{session.server}</dd></div>
-        <div><dt>账号</dt><dd><User size={17} />{session.username}</dd></div>
-        <div><dt>连接状态</dt><dd className={online ? 'text-green' : 'text-danger'}>{online ? <CloudCheck size={19} /> : <CloudSlash size={19} />}{online ? '已连接' : '暂不可用'}</dd></div>
-        <div><dt>服务端版本</dt><dd>{session.capabilities.version || '未提供'}</dd></div>
-        <div><dt>附件空间</dt><dd>{stats?.sizeMB == null ? '未提供' : displaySize(Math.round(stats.sizeMB * 1024 ** 2))}</dd></div>
-        <div><dt>WebUI 单文件上限</dt><dd>{config.uploadMB} MB</dd></div>
+        <div><dt>账号</dt><dd>{session.username}</dd></div>
+        <div><dt>连接状态</dt><dd className={online ? 'text-green' : 'text-danger'}>{online ? <CloudCheck size={17} /> : <CloudSlash size={17} />}{online ? '已连接' : '暂不可用'}</dd></div>
+        <div><dt>版本</dt><dd>{session.capabilities.version || '未提供'}</dd></div>
       </dl>
-      <div className="settings-actions"><button className="button neutral" onClick={onSignOut}><SignOut size={18} />退出连接</button></div>
+      <button className="button neutral" onClick={onSignOut}><SignOut size={17} />退出连接</button>
     </section>
     <section className="settings-card">
-      <div className="settings-heading"><span className="summary-icon kind-blue"><DeviceMobile size={23} weight="duotone" /></span><h2>安装到主屏幕</h2></div>
+      <div className="settings-heading"><span className="setting-icon kind-mint"><Database size={20} weight="duotone" /></span><h2>数据与存储</h2></div>
+      <dl>
+        <div><dt>历史记录</dt><dd>{number(stats?.active)}{stats?.active != null && ' 条'}</dd></div>
+        <div><dt>收藏</dt><dd>{number(stats?.starred)}{stats?.starred != null && ' 条'}</dd></div>
+        <div><dt>附件占用</dt><dd>{stats?.sizeMB == null ? '—' : displaySize(Math.round(stats.sizeMB * 1024 ** 2))}</dd></div>
+        <div><dt>单文件上传上限</dt><dd>{config.uploadMB} MB</dd></div>
+      </dl>
+    </section>
+    <section className="settings-card">
+      <div className="settings-heading"><span className="setting-icon kind-blue"><DeviceMobile size={20} weight="duotone" /></span><h2>安装到主屏幕</h2></div>
       {installed ? <p className="muted">已在独立窗口运行。</p> : !window.isSecureContext
-        ? <p className="muted">请通过 HTTPS 打开 WebUI，即可在支持的浏览器中安装。</p> : <>
-          <p className="muted">iPhone 在 Safari 的分享菜单选择「添加到主屏幕」。Android 在 Chrome 菜单选择「安装应用」或「添加到主屏幕」。</p>
-          {install && <button className="button primary" onClick={install}><DeviceMobile size={18} />安装应用</button>}
+        ? <p className="muted">通过 HTTPS 打开 WebUI 后，可将它添加到主屏幕。</p> : <>
+          <p className="muted">iPhone 在 Safari 的分享菜单选择「添加到主屏幕」。Android 在 Chrome 菜单选择「安装应用」。</p>
+          {install && <button className="button primary" onClick={install}><DeviceMobile size={17} />安装应用</button>}
         </>}
     </section>
   </div>;
@@ -254,10 +259,14 @@ function Workspace({ session, config, onSignOut }) {
   const debounceSearch = useDebounce(search.trim());
   const debounceTag = useDebounce(tag.trim());
   const install = useInstall();
-  const history = useHistory({ view, type, search: debounceSearch, sort, tag: debounceTag });
+  const activeSearch = view === 'search' && search.trim() ? debounceSearch : '';
+  const activeTag = tag.trim() ? debounceTag : '';
+  const enabled = view !== 'settings' && (view !== 'search' || Boolean(activeSearch || type || activeTag));
+  const history = useHistory({ view, enabled, type, search: activeSearch, sort, tag: activeTag });
   const online = browserOnline && serverOnline;
   const toastTimer = useRef(null);
   const statsRequest = useRef(null);
+  const searchBox = useRef(null);
 
   function refreshStats() {
     statsRequest.current?.abort();
@@ -276,7 +285,6 @@ function Workspace({ session, config, onSignOut }) {
   }, [history.connection]);
 
   useEffect(() => {
-    refreshStats();
     const connection = () => setBrowserOnline(navigator.onLine);
     window.addEventListener('online', connection);
     window.addEventListener('offline', connection);
@@ -288,24 +296,38 @@ function Workspace({ session, config, onSignOut }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (view === 'settings') refreshStats();
+  }, [view]);
+
   function notify(text, danger = false) {
     setToast({ text, danger });
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 3600);
   }
 
-  function selectView(item) {
+  const selectView = useCallback((item) => {
+    if (item === view) {
+      if (item === 'search') searchBox.current?.focus();
+      else window.scrollTo({ top: 0 });
+      return;
+    }
     setView(item);
     setType('');
-    setSearch('');
     setTag('');
     window.scrollTo({ top: 0 });
-  }
+  }, [view]);
 
-  function refresh() {
-    history.refresh();
-    refreshStats();
-  }
+  useEffect(() => {
+    function shortcut(event) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        selectView('search');
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [selectView]);
 
   async function update(record, changes) {
     const id = recordKey(record);
@@ -313,16 +335,15 @@ function Workspace({ session, config, onSignOut }) {
     try {
       const updated = await api(recordUrl(record), json('PATCH', changes));
       history.replace(updated);
-      if (updated.deleted !== record.deleted) {
+      if (updated.deleted) {
         setDetail(null);
-        notify(updated.deleted ? '记录已删除' : '记录已恢复');
+        notify('记录已删除');
         history.refresh();
       } else {
         setDetail((open) => open && recordKey(open) === id ? updated : open);
         notify('修改已保存');
-        if ((debounceTag && changes.tags) || (debounceSearch && changes.title)) history.refresh();
+        if ((activeTag && changes.tags) || (activeSearch && changes.title)) history.refresh();
       }
-      refreshStats();
     } finally {
       setPending((current) => {
         const result = new Set(current);
@@ -336,11 +357,8 @@ function Workspace({ session, config, onSignOut }) {
     setCompose(false);
     setDetail(null);
     notify('已发送到剪贴板');
-    if (view === 'history') refresh();
-    else {
-      selectView('history');
-      refreshStats();
-    }
+    if (view === 'history') history.refresh();
+    else selectView('history');
   }
 
   async function onPublish(record) {
@@ -357,20 +375,16 @@ function Workspace({ session, config, onSignOut }) {
   return <div className="app">
     <Navigation {...{ view, session, online }} onChoose={selectView} />
     <div className="workspace">
-      <Topbar {...{ view, online }} onCompose={() => setCompose(true)} onRefresh={refresh} busy={history.busy} />
+      <Topbar {...{ view, online }} onCompose={() => setCompose(true)} onRefresh={history.refresh} busy={history.busy} />
       <main className="main-content" id="content">
-        <header className="page-heading">
-          <div><h1>{views[view].label}</h1>
-            <p>{view === 'history' ? '浏览和管理来自已连接设备的剪贴板记录。' : view === 'stars' ? '快速找到常用的剪贴板内容。'
-              : view === 'trash' ? '查看服务器保留的删除记录。' : '管理服务器连接和主屏幕应用。'}</p></div>
-        </header>
         {!browserOnline && <Notice>网络已断开。重新联网后可刷新记录。</Notice>}
         {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut }} {...install} /> : <>
-          {view === 'history' && <Summary stats={stats} onChoose={selectView} />}
-          <Filters {...{ type, search, sort, tag }} tagsEnabled={session.capabilities.tags}
-            onType={setType} onSearch={setSearch} onSort={setSort} onTag={setTag} />
-          <Timeline {...{ history, view, sort, search, type, tag, onCopy }} busy={pending} onOpen={setDetail}
-            onStar={(record) => update(record, { starred: !record.starred }).catch((error) => notify(error.message, true))} />
+          {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
+          <Filters key={view} {...{ type, sort, tag }} tagsEnabled={session.capabilities.tags}
+            onType={setType} onSort={setSort} onTag={setTag} />
+          {enabled && <Timeline {...{ history, view, sort, type, tag, onCopy }} search={activeSearch}
+            busy={pending} onOpen={setDetail}
+            onStar={(record) => update(record, { starred: !record.starred }).catch((error) => notify(error.message, true))} />}
         </>}
       </main>
     </div>

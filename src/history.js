@@ -3,7 +3,7 @@ import { api, recordKey } from './api.js';
 
 const fresh = { records: [], page: 0, more: true, error: '', busy: true, connection: null };
 
-export function useHistory({ view, type, search, sort, tag }) {
+export function useHistory({ view, enabled, type, search, sort, tag }) {
   const params = new URLSearchParams();
   if (type) params.set('type', type);
   if (search) params.set('q', search);
@@ -29,7 +29,7 @@ export function useHistory({ view, type, search, sort, tag }) {
       // Skip empty batches without blocking the interface on a very large history.
       do {
         result = await api('/api/history?' + query + '&page=' + page, { signal: task.signal });
-        matches = result.records.filter((record) => record.deleted === (view === 'trash'));
+        matches = result.records.filter((record) => !record.deleted);
         if (matches.length || !result.more || page >= from + 3) break;
         page++;
       } while (!task.signal.aborted);
@@ -44,13 +44,13 @@ export function useHistory({ view, type, search, sort, tag }) {
       const connection = !error.status || error.status >= 500 ? false : null;
       setSnapshot({ key, records: existing, page: from - 1, more: true, error: error.message, busy: false, connection });
     }
-  }, [key, query, view]);
+  }, [key, query]);
 
   useEffect(() => {
-    if (view === 'settings') return;
+    if (!enabled) return;
     load(1, []);
     return () => current.current?.abort();
-  }, [load, view]);
+  }, [enabled, load]);
 
   const displayed = snapshot.key === key ? snapshot : fresh;
   return {
@@ -60,7 +60,7 @@ export function useHistory({ view, type, search, sort, tag }) {
     replace: (updated) => setSnapshot((value) => ({
       ...value,
       records: value.records.map((record) => recordKey(record) === recordKey(updated) ? updated : record)
-        .filter((record) => record.deleted === (view === 'trash') && (view !== 'stars' || record.starred)),
+        .filter((record) => !record.deleted && (view !== 'stars' || record.starred)),
     })),
   };
 }

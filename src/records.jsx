@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowClockwise, ArrowDown, DownloadSimple, ArrowSquareOut, ClipboardText, Clock, Copy, DotsThree, File as FileIcon,
+  ArrowClockwise, ArrowDown, DownloadSimple, ArrowSquareOut, ClipboardText, Clock, Copy, File as FileIcon,
   FileArchive, FileCode, FilePdf, FileText, Image, PaperPlaneTilt, PencilSimple,
   PushPin, Star, Tag, TextT, Trash, UploadSimple,
 } from '@phosphor-icons/react';
@@ -58,16 +58,17 @@ function groupFiles(record) {
 function textPreview(record) {
   const text = record.text.trim();
   const firstLine = text.split(/\r?\n/, 1)[0];
-  if (record.title || firstLine.length > 75 || /^https?:\/\/\S+$/i.test(text)) return text.slice(0, 380);
+  if (record.title || /^https?:\/\/\S+$/i.test(text)) return text.slice(0, 380);
   return text.slice(firstLine.length).trimStart().slice(0, 380);
 }
 
-function Thumbnail({ record }) {
+function Thumbnail({ record, compact = false }) {
   const [failed, setFailed] = useState(false);
   if (!record.hasData || failed) {
+    if (compact) return <Image size={22} weight="duotone" />;
     return <div className="image-missing"><Image size={27} /><span>{failed ? '预览不可用' : '无图片附件'}</span></div>;
   }
-  return <img src={recordUrl(record, 'preview')} loading="lazy" decoding="async" alt={record.text || '剪贴板图片'}
+  return <img src={recordUrl(record, 'preview')} loading="lazy" decoding="async" alt={compact ? '' : record.text || '剪贴板图片'}
     onError={() => setFailed(true)} />;
 }
 
@@ -87,41 +88,38 @@ function FilePreview({ record }) {
 }
 
 export function RecordCard({ record, sort, onOpen, onStar, onCopy, busy }) {
-  const kind = kinds[record.type];
-  const KindIcon = kind.icon;
+  const { label, icon: KindIcon, color } = kinds[record.type];
   const timestamp = recordDate(record, sort);
   const preview = record.type === 'Text' ? textPreview(record) : '';
-  return <article className={'record-card kind-' + kind.color}>
-    <div className="record-meta">
-      <span className="type-tag"><KindIcon size={15} weight="bold" /> {kind.label}</span>
-      <div className="meta-right">
-        {record.pinned && <PushPin size={15} weight="fill" aria-label="已置顶" />}
-        {timestamp && <time dateTime={timestamp.toISOString()}>{timeFormatter.format(timestamp)}</time>}
+  const size = record.type === 'Text' ? '' : displaySize(record.size);
+  const downloadable = record.type !== 'Text' && record.hasData;
+  return <article className={'record-card kind-' + color}>
+    <button className="record-open" type="button" onClick={() => onOpen(record)} aria-label={'打开 ' + recordTitle(record)}>
+      <span className="record-visual" aria-hidden="true">
+        {record.type === 'Image' && record.hasData
+          ? <Thumbnail record={record} compact />
+          : <KindIcon size={22} weight="duotone" />}
+      </span>
+      <div className="record-copy">
+        <h3>{recordTitle(record)}</h3>
+        {preview && <p>{preview}</p>}
+        <div className="record-meta">
+          {record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
+          {timestamp && <time dateTime={timestamp.toISOString()}>{timeFormatter.format(timestamp)}</time>}
+          {record.type !== 'Text' && <span>{[label, size].filter(Boolean).join(' · ')}</span>}
+          {record.tags.length > 0 && <span className="record-tag"><Tag size={12} />{record.tags[0]}{record.tags.length > 1 && ' +' + (record.tags.length - 1)}</span>}
+        </div>
       </div>
-    </div>
-    <button className="record-body" type="button" onClick={() => onOpen(record)} aria-label={'打开 ' + recordTitle(record)}>
-      {record.type === 'Image' && !record.deleted && <div className="image-frame"><Thumbnail record={record} /></div>}
-      <h3>{recordTitle(record)}</h3>
-      {preview && <p>{preview}</p>}
-      {!['Text', 'Image'].includes(record.type) && <FilePreview record={record} />}
     </button>
-    <footer className="record-footer">
-      <div className="record-labels">
-        {record.tags.length > 0
-          ? <><Tag size={14} /><span>{record.tags[0]}{record.tags.length > 1 && ' +' + (record.tags.length - 1)}</span></>
-          : <span>{record.type === 'Text' ? (record.size ?? record.text.length).toLocaleString('zh-CN') + ' 字符'
-            : record.type === 'Image' ? displaySize(record.size) : record.hasData && !record.deleted ? '可下载' : '无附件'}</span>}
-      </div>
-      <div className="record-actions">
-        {!record.deleted && <IconButton icon={Star} size={18} label={record.starred ? '取消收藏' : '收藏'}
-          className={record.starred ? 'is-starred' : ''} aria-pressed={record.starred} onClick={() => onStar(record)} disabled={busy} />}
-        {!record.deleted && record.type === 'Text' &&
-          <IconButton icon={Copy} size={18} label="复制文本" onClick={() => onCopy(record)} />}
-        {!record.deleted && record.type !== 'Text' && record.hasData && <a className="icon-button"
-          href={recordUrl(record, 'download')} download title="下载附件" aria-label="下载附件"><DownloadSimple size={18} /></a>}
-        <IconButton icon={DotsThree} size={21} label="打开详情" onClick={() => onOpen(record)} />
-      </div>
-    </footer>
+    <div className="record-actions">
+      <IconButton icon={Star} size={18} label={record.starred ? '取消收藏' : '收藏'}
+        className={record.starred ? 'is-starred' : ''} iconWeight={record.starred ? 'fill' : 'regular'}
+        aria-pressed={record.starred} onClick={() => onStar(record)} disabled={busy} />
+      {record.type === 'Text' && <IconButton icon={Copy} size={18} label="复制文本" onClick={() => onCopy(record)} />}
+      {downloadable && <a className="icon-button" href={recordUrl(record, 'download')} download title="下载附件" aria-label="下载附件">
+        <DownloadSimple size={18} />
+      </a>}
+    </div>
   </article>;
 }
 
