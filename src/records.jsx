@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowClockwise, ArrowDown, DownloadSimple, ArrowSquareOut, Clock, Copy, DotsThree, File,
+  ArrowClockwise, ArrowDown, DownloadSimple, ArrowSquareOut, ClipboardText, Clock, Copy, DotsThree, File as FileIcon,
   FileArchive, FileCode, FilePdf, FileText, Image, PaperPlaneTilt, PencilSimple,
   PushPin, Star, Tag, TextT, Trash, UploadSimple,
 } from '@phosphor-icons/react';
@@ -10,7 +10,7 @@ import { Dialog, IconButton, Notice } from './ui.jsx';
 export const kinds = {
   Text: { label: '文本', icon: TextT, color: 'violet' },
   Image: { label: '图片', icon: Image, color: 'blue' },
-  File: { label: '文件', icon: File, color: 'mint' },
+  File: { label: '文件', icon: FileIcon, color: 'mint' },
   Group: { label: '文件组', icon: FileArchive, color: 'mint' },
 };
 
@@ -175,7 +175,7 @@ export function Detail({ record, capabilities, onClose, onUpdate, onCopy, onNoti
       {record.type === 'Image' && !record.deleted && <div className="detail-image"><Thumbnail record={record} /></div>}
       {!['Text', 'Image'].includes(record.type) && <FilePreview record={record} />}
       {record.type === 'Group' && <ul className="group-files" aria-label="文件组内容">
-        {groupFiles(record).map((name, index) => <li key={index}><File size={16} />{name}</li>)}
+        {groupFiles(record).map((name, index) => <li key={index}><FileIcon size={16} />{name}</li>)}
       </ul>}
       {editing && <form className="edit-form" onSubmit={(event) => {
         event.preventDefault();
@@ -244,15 +244,112 @@ export function Detail({ record, capabilities, onClose, onUpdate, onCopy, onNoti
   </Dialog>;
 }
 
+const textLimit = 250_000;
+const textClipboardTypes = new Set(['text/plain', 'text/html', 'text/uri-list']);
+
+function clipboardFile(blob, type) {
+  const mime = type.replace(/^web /, '');
+  const subtype = mime.split('/')[1]?.split('+')[0]?.replace(/^x-/, '');
+  const extension = subtype === 'jpeg' ? 'jpg'
+    : /^[a-z0-9]{1,12}$/i.test(subtype ?? '') ? subtype : 'bin';
+  return new File([blob], 'clipboard-' + Date.now() + '.' + extension, { type: mime });
+}
+
 export function Composer({ uploadMB, onClose, onDone }) {
   const [mode, setMode] = useState('Text');
   const [text, setText] = useState('');
   const [file, setFile] = useState(null);
+  const [preview, setPreview] = useState('');
+  const [reading, setReading] = useState(false);
+  const [manualPaste, setManualPaste] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const textInput = useRef(null);
+  const limit = uploadMB * 1024 ** 2;
+  const textMode = mode === 'Text';
+  const imageMode = mode === 'Image';
+  const working = busy || reading;
+
+  useEffect(() => {
+    if (!imageMode || !file?.type.startsWith('image/') || file.size > limit) {
+      setPreview('');
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file, imageMode, limit]);
+
+  useEffect(() => {
+    if (textMode && manualPaste && !working) textInput.current?.focus();
+  }, [manualPaste, textMode, working]);
+
+  function chooseFile(selected) {
+    setFile(selected);
+    setManualPaste(false);
+    setError(selected?.size > limit ? '文件超过 WebUI 上传限制。' : '');
+  }
+
+  async function readClipboard() {
+    setError('');
+    const clipboard = navigator.clipboard;
+    if (textMode ? !clipboard?.readText : !clipboard?.read) {
+      setManualPaste(true);
+      return;
+    }
+    const start = textInput.current?.selectionStart ?? text.length;
+    const end = textInput.current?.selectionEnd ?? start;
+    setManualPaste(false);
+    setReading(true);
+    try {
+      if (textMode) {
+        const value = await clipboard.readText();
+        const next = text.slice(0, start) + value + text.slice(end);
+        if (!value) setError('剪贴板中没有可用的文字。');
+        else if (next.length > textLimit) setError('文字最多支持 250,000 个字符。');
+        else setText(next);
+        return;
+      }
+      const items = await clipboard.read();
+      for (const item of items) {
+        const type = imageMode
+          ? item.types.find((value) => value === 'image/png') ?? item.types.find((value) => value.startsWith('image/'))
+          : item.types.find((value) => value.includes('/') && !textClipboardTypes.has(value.replace(/^web /, '')));
+        if (type) {
+          const blob = await item.getType(type);
+          if (!imageMode || blob.size) {
+            chooseFile(clipboardFile(blob, type));
+            return;
+          }
+        }
+      }
+      if (imageMode) setError('剪贴板中没有可用的图片，请先复制截图。');
+      else setManualPaste(true);
+    } catch {
+      setManualPaste(true);
+    } finally {
+      setReading(false);
+    }
+  }
+
+  function pasteAttachment(event) {
+    event.preventDefault();
+    if (working) return;
+    const data = event.clipboardData;
+    const matches = (entry) => !imageMode || entry.type.startsWith('image/');
+    const pasted = Array.from(data?.files ?? []).find(matches)
+      ?? Array.from(data?.items ?? []).find((entry) => entry.kind === 'file' && matches(entry))?.getAsFile();
+    if (!pasted || (imageMode && pasted.size === 0)) {
+      setError(imageMode ? '剪贴板中没有可用的图片，请先复制截图。'
+        : '浏览器没有提供可粘贴的文件，可以使用「选择文件」。');
+      return;
+    }
+    chooseFile(pasted);
+  }
 
   async function submit(event) {
     event.preventDefault();
+    if (working || (mode === 'Text' ? !text.trim() : !file || file.size > limit)) return;
     setError('');
     setBusy(true);
     try {
@@ -271,32 +368,49 @@ export function Composer({ uploadMB, onClose, onDone }) {
   }
 
   return <Dialog title="发送到剪贴板" onClose={onClose} busy={busy}>
-    <form className="composer" onSubmit={submit}>
+    <form className="composer" onSubmit={submit} onPaste={textMode ? undefined : pasteAttachment}>
       <p className="muted">发送后将更新服务器当前剪贴板，并同步到已连接的设备。</p>
       <div className="segmented" role="group" aria-label="发送类型">
         {['Text', 'Image', 'File'].map((value) => {
           const { label, icon: Icon } = kinds[value];
-          return <button className={mode === value ? 'selected' : ''} aria-pressed={mode === value} disabled={busy} key={value}
-            type="button" onClick={() => { setMode(value); setFile(null); setError(''); }}><Icon size={17} />{label}</button>;
+          return <button className={mode === value ? 'selected' : ''} aria-pressed={mode === value} disabled={working} key={value}
+            type="button" onClick={() => {
+              if (mode === value) return;
+              setMode(value);
+              chooseFile(null);
+            }}><Icon size={17} />{label}</button>;
         })}
       </div>
-      {mode === 'Text' ? <textarea className="compose-text" aria-label="要同步的文本" placeholder="输入或粘贴文本…" value={text}
-        onChange={(event) => setText(event.target.value)} spellCheck="false" maxLength={250_000} disabled={busy} />
-        : <label className="file-input" key={mode}>
-          <input type="file" aria-label={mode === 'Image' ? '选择图片' : '选择文件'} accept={mode === 'Image' ? 'image/*' : undefined} disabled={busy}
-            onChange={(event) => {
-              const selected = event.target.files[0] ?? null;
-              setFile(selected);
-              setError(selected?.size > uploadMB * 1024 ** 2 ? '文件超过 WebUI 上传限制。' : '');
-            }} />
-          <UploadSimple size={25} />
-          <strong>{file?.name ?? (mode === 'Image' ? '选择图片' : '选择文件')}</strong>
-          <span>{file ? displaySize(file.size) : '单个文件最多 ' + uploadMB + ' MB'}</span>
-        </label>}
+      <div className="composer-content">
+        <button className="button neutral" type="button" onClick={readClipboard} disabled={working}>
+          {reading ? <ArrowClockwise size={17} className="spin" /> : <ClipboardText size={17} />}
+          {reading ? '正在读取…' : '从剪贴板粘贴' + (textMode ? '文字' : kinds[mode].label)}
+        </button>
+        {!textMode && manualPaste && <div className="paste-target" contentEditable role="textbox" tabIndex={0}
+          aria-label="长按这里，选择粘贴" data-placeholder="长按这里，选择「粘贴」"
+          onDrop={(event) => event.preventDefault()} onInput={(event) => event.currentTarget.replaceChildren()} />}
+        {textMode
+          ? <textarea ref={textInput} className="compose-text" aria-label="要同步的文本" value={text}
+            placeholder={manualPaste ? '长按输入框，选择「粘贴」' : '输入或粘贴文本…'}
+            onChange={(event) => { setText(event.target.value); setError(''); }}
+            spellCheck="false" maxLength={textLimit} disabled={working} />
+          : <label className="file-input" key={mode}>
+            <input type="file" aria-label={imageMode ? '选择图片' : '选择文件'} accept={imageMode ? 'image/*' : undefined}
+              disabled={working} onChange={(event) => {
+                chooseFile(event.target.files[0] ?? null);
+                event.target.value = '';
+              }} />
+            {imageMode && preview
+              ? <img className="compose-preview" src={preview} alt="待发送图片预览" onError={() => setPreview('')} />
+              : <UploadSimple size={25} />}
+            <strong>{file?.name ?? (imageMode ? '选择图片' : '选择文件')}</strong>
+            <span>{file ? displaySize(file.size) : '单个文件最多 ' + uploadMB + ' MB'}</span>
+          </label>}
+      </div>
       {error && <Notice>{error}</Notice>}
       <div className="button-row">
         <button className="button quiet" type="button" onClick={onClose} disabled={busy}>取消</button>
-        <button className="button primary" disabled={busy || (mode === 'Text' ? !text.trim() : !file || file.size > uploadMB * 1024 ** 2)}>
+        <button className="button primary" disabled={working || (mode === 'Text' ? !text.trim() : !file || file.size > limit)}>
           {busy ? <ArrowClockwise size={17} className="spin" /> : <PaperPlaneTilt size={17} />}{busy ? '发送中…' : '发送并同步'}
         </button>
       </div>

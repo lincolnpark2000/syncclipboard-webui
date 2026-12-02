@@ -480,6 +480,20 @@ body:has(.dialog[open]) { overflow: hidden; }
   font-size: 14px;
 }
 .composer .segmented { justify-self: start; }
+.composer-content { display: grid; gap: 9px; }
+.composer-content > .button { min-height: 44px; }
+.compose-preview { max-height: 200px; max-width: 100%; object-fit: contain; border-radius: 7px; }
+.paste-target {
+  min-height: 46px;
+  padding: 12px;
+  border: 1px dashed #566387;
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--muted);
+  font-size: 16px;
+  text-align: center;
+}
+.paste-target:empty::before { content: attr(data-placeholder); pointer-events: none; }
 .compose-text { resize: vertical; min-height: 150px; }
 .file-input {
   position: relative;
