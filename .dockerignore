@@ -1,5 +1,6 @@
 node_modules
 dist
+.session-data
 .env*
 .git
 docs

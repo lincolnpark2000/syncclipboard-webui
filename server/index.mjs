@@ -5,6 +5,7 @@ import { extname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { SessionStore } from './sessions.mjs';
 import { ApiError, loginServer, recordRef, serverAllowlist, SyncClipboard } from './syncclipboard.mjs';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -15,9 +16,10 @@ if (!Number.isInteger(uploadMB) || uploadMB < 1 || uploadMB > 2048) {
 }
 const uploadLimit = uploadMB * 1024 * 1024;
 const cookieName = 'syncclip_session';
-const sessions = new Map();
+const sessions = new SessionStore(process.env.SESSION_DIR || fileURLToPath(new URL('../.session-data/', import.meta.url)));
 const attempts = new Map();
 const day = 86_400_000;
+const rememberLifetime = 30 * day;
 const loginWindow = 5 * 60_000;
 const staticTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -27,7 +29,11 @@ const staticTypes = {
 
 setInterval(() => {
   const now = Date.now();
-  for (const [id, session] of sessions) if (session.expires <= now) sessions.delete(id);
+  try {
+    sessions.prune(now);
+  } catch (error) {
+    console.error('Could not prune sessions:', error.code ?? error.name);
+  }
   for (const [ip, attempt] of attempts) if (attempt.expires <= now) attempts.delete(ip);
 }, 60_000).unref();
 
@@ -60,12 +66,23 @@ function sessionId(req) {
   return /(?:^|;\s*)syncclip_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
 }
 
-function activeSession(req) {
+function activeSession(req, res) {
   const id = sessionId(req);
-  const session = sessions.get(id);
-  if (!session || session.expires <= Date.now()) {
+  const now = Date.now();
+  const session = sessions.get(id, now);
+  if (!session) return null;
+  if (allowedServers.size && !allowedServers.has(session.server)) {
     sessions.delete(id);
+    setCookie(req, res, '', 0);
     return null;
+  }
+  if (session.remember && session.expires <= now + rememberLifetime - day) {
+    try {
+      sessions.save(id, { ...session, expires: now + rememberLifetime });
+      setCookie(req, res, id, rememberLifetime / 1000);
+    } catch (error) {
+      console.error('Could not renew session:', error.code ?? error.name);
+    }
   }
   return session;
 }
@@ -116,11 +133,11 @@ async function signIn(req, res, signal) {
   const attempt = attempts.get(req.socket.remoteAddress);
   if (attempt) attempt.count = Math.max(0, attempt.count - 1);
   const id = randomBytes(32).toString('hex');
-  const session = { server, username, authorization, capabilities, expires: Date.now() + (remember === true ? 7 * day : day) };
-  sessions.delete(sessionId(req));
-  if (sessions.size >= 512) sessions.delete(sessions.keys().next().value);
-  sessions.set(id, session);
-  setCookie(req, res, id, remember === true ? 7 * day / 1000 : null);
+  const keep = remember === true;
+  const session = { server, username, authorization, capabilities, remember: keep,
+    expires: Date.now() + (keep ? rememberLifetime : day) };
+  sessions.save(id, session, sessionId(req));
+  setCookie(req, res, id, keep ? rememberLifetime / 1000 : null);
   return json(res, { session: publicSession(session) });
 }
 
@@ -205,7 +222,7 @@ async function api(req, res, url, signal) {
   if (path === '/api/session') {
     if (method === 'POST') return signIn(req, res, signal);
     if (method === 'GET') {
-      const session = activeSession(req);
+      const session = activeSession(req, res);
       return json(res, { session: session ? publicSession(session) : null });
     }
     if (method === 'DELETE') {
@@ -214,7 +231,7 @@ async function api(req, res, url, signal) {
       return json(res, { ok: true });
     }
   }
-  const session = activeSession(req);
+  const session = activeSession(req, res);
   if (!session) throw new ApiError(401, '会话已结束，请重新连接。');
   const client = new SyncClipboard(session.server, session.authorization, signal);
   if (path === '/api/history' && method === 'GET') return json(res, await client.history(queryInput(query, session.capabilities)));
@@ -280,13 +297,21 @@ const server = createServer({ requestTimeout: 600_000 }, async (req, res) => {
   res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   const controller = new AbortController();
   res.on('close', () => controller.abort());
+  let url;
   try {
-    const url = new URL(req.url, 'http://webui.local');
+    url = new URL(req.url, 'http://webui.local');
     if (url.pathname.startsWith('/api/')) await api(req, res, url, controller.signal);
     else await asset(req, res, url.pathname);
   } catch (error) {
     if (res.destroyed) return;
     if (res.headersSent) return res.destroy();
+    if (error instanceof ApiError && error.status === 401 && url?.pathname.startsWith('/api/') && url.pathname !== '/api/session') {
+      try {
+        if (sessions.delete(sessionId(req))) setCookie(req, res, '', 0);
+      } catch (issue) {
+        console.error('Could not revoke session:', issue.code ?? issue.name);
+      }
+    }
     if (!(error instanceof ApiError)) console.error('WebUI request failed:', error.code ?? error.name);
     json(res, { error: error instanceof ApiError ? error.message : 'WebUI 暂时无法处理请求。' }, error.status || 500);
   }

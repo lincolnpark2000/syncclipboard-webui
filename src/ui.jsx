@@ -113,7 +113,7 @@ export function Login({ config, onSignIn, sessionEnded }) {
           <input id="password" name="password" type={showPassword ? 'text' : 'password'} required placeholder="SyncClipboard 密码" autoComplete="current-password" />
           <IconButton icon={showPassword ? EyeSlash : Eye} label={showPassword ? '隐藏密码' : '显示密码'} onClick={() => setShowPassword(!showPassword)} size={18} />
         </div>
-        <label className="remember"><input name="remember" type="checkbox" /> 保持连接 7 天</label>
+        <label className="remember"><input name="remember" type="checkbox" defaultChecked /> 保持登录</label>
         {error && <Notice>{error}</Notice>}
         {!error && sessionEnded && <Notice>会话已结束，请重新连接。</Notice>}
         <button className="button primary connect" disabled={busy}>

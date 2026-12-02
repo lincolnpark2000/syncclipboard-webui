@@ -60,12 +60,14 @@ docker compose up -d --build
 
 - WebUI 使用 SyncClipboard 官方历史 API，能查看的范围以服务端实际保存的记录为准。桌面端本地历史需先由客户端同步。
 - 如果上游根路径只返回 `Server is running.`，该提示本身无法判断历史是否可用。登录时会探测 `POST /api/history/query`。官方历史同步从 3.1.1 系列开始提供。标题和标签取决于服务端能力。
-- WebUI 在容器内存保存登录会话。选中「保持连接 7 天」后可跨浏览器重启，WebUI 容器重启后需重新登录。PWA 只缓存断网提示页及样式。
+- WebUI 把登录会话加密保存在独立 Docker 数据卷中，容器重启和重新构建后可以继续登录状态。默认选中「保持登录」，持续使用时会续期，闲置 30 天后过期。退出连接会注销当前会话。PWA 缓存用于断网提示页及样式。
 - 上游接口适配集中在 [server/syncclipboard.mjs](server/syncclipboard.mjs)。部署升级时保留现有 SyncClipboard 的 `/app/data` 持久化映射，以及 WebUI 栈目录中的 `.env`。
 
 ## 升级与开发
 
 如果部署目录是 Git 检出，在栈目录拉取更新并重新构建。通过发行版源码包部署时，解压新版本的源码覆盖原栈目录，保留 `.env`，再重新构建。
+
+升级时保留 `webui-sessions` 数据卷。旧版本只存在容器内存中的会话需要在升级后重新登录一次。直接用 Node 运行时，会话默认保存在项目的 `.session-data`，也可用 `SESSION_DIR` 指定持久目录。
 
 ```bash
 git pull --ff-only origin main
