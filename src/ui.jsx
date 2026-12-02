@@ -7,7 +7,7 @@ import { api, json } from './api.js';
 
 export function Brand({ subtitle = '剪贴板管理' }) {
   return <div className="brand">
-    <img src="/icons/icon-192.png" alt="" width="40" height="40" />
+    <img src="/icons/icon-192.png?v=2" alt="" width="40" height="40" />
     <div><strong>SyncClipboard</strong>{subtitle && <span>{subtitle}</span>}</div>
   </div>;
 }
