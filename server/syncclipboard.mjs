@@ -33,8 +33,19 @@ export function serverAllowlist(addresses = '') {
   return new Set(addresses.split(',').map((url) => url.trim()).filter(Boolean).map(normalizeServer));
 }
 
-export function loginServer(address, allowedServers) {
-  const server = normalizeServer(address);
+function isWebUIRoot(address, hosts) {
+  const { host, pathname } = new URL(address);
+  return pathname === '/' && hosts.includes(host.toLowerCase());
+}
+
+export function loginServer(address, allowedServers, { webUIHosts = [], defaultServer = '' } = {}) {
+  let server = normalizeServer(address);
+  if (isWebUIRoot(server, webUIHosts)) {
+    if (!defaultServer || isWebUIRoot(defaultServer, webUIHosts)) {
+      throw new ApiError(400, '这是 WebUI 的打开地址，请填写 SyncClipboard 服务端地址。');
+    }
+    server = defaultServer;
+  }
   if (allowedServers.size && !allowedServers.has(server)) {
     throw new ApiError(400, '此部署限制了可连接的地址，请选择列表中的服务器。');
   }

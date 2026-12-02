@@ -18,3 +18,14 @@ test('an explicitly configured allowlist limits accepted addresses', () => {
   assert.equal(loginServer(internal, allowed), internal);
   assert.throws(() => loginServer('https://other.example.com', allowed), { status: 400 });
 });
+
+test('a WebUI root address uses the configured upstream or gets a specific error', () => {
+  const webUI = 'https://ui.example.com:88/';
+  const webUIHosts = ['ui.example.com:88'];
+  const allowed = serverAllowlist(internal);
+  assert.equal(loginServer(webUI, allowed, { webUIHosts, defaultServer: internal }), internal);
+  assert.equal(loginServer(webUI + 'sync', serverAllowlist(), { webUIHosts, defaultServer: internal }), webUI + 'sync');
+  assert.throws(() => loginServer(webUI, serverAllowlist(), { webUIHosts }), {
+    status: 400, message: '这是 WebUI 的打开地址，请填写 SyncClipboard 服务端地址。',
+  });
+});

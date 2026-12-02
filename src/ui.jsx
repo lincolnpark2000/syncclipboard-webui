@@ -7,7 +7,7 @@ import { api, json } from './api.js';
 
 export function Brand({ subtitle = '剪贴板管理' }) {
   return <div className="brand">
-    <img src="/icons/icon-192.png?v=2" alt="" width="40" height="40" />
+    <img src="/icons/icon-192.png?v=3" alt="" width="40" height="40" />
     <div><strong>SyncClipboard</strong>{subtitle && <span>{subtitle}</span>}</div>
   </div>;
 }
@@ -61,8 +61,9 @@ export function Login({ config, onSignIn, sessionEnded }) {
     try {
       previous = localStorage.getItem('syncclip.last-server');
     } catch { /* Storage can be disabled by the browser. */ }
-    if (previous && (!config.servers.length || config.servers.includes(previous))) return previous;
-    return config.servers[0] ?? '';
+    if (previous && previous.replace(/\/+$/, '') !== window.location.origin
+      && (!config.servers.length || config.servers.includes(previous))) return previous;
+    return config.defaultServer || config.servers[0] || '';
   });
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -93,7 +94,7 @@ export function Login({ config, onSignIn, sessionEnded }) {
       <h1>连接剪贴板服务器</h1>
       <p className="login-intro">使用 SyncClipboard 账号查看和管理同步历史。</p>
       <form onSubmit={submit}>
-        <label htmlFor="server">服务器地址</label>
+        <label htmlFor="server">SyncClipboard 服务端地址</label>
         <div className="input-with-icon">
           <Globe size={19} />
           <input id="server" name="server" list={config.servers.length ? 'servers' : undefined} type="text" required value={server}

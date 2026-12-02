@@ -42,7 +42,7 @@ test('a kept session survives restart, renews, and can be revoked permanently', 
 
   async function start() {
     const child = spawn(process.execPath, [entry], {
-      env: { ...process.env, SESSION_DIR: directory, SYNC_SERVER_URLS: '', HOST: '127.0.0.1', PORT: '0' },
+      env: { ...process.env, SESSION_DIR: directory, SYNC_SERVER_URLS: '', SYNC_DEFAULT_SERVER: server, HOST: '127.0.0.1', PORT: '0' },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     children.push(child);
@@ -52,15 +52,20 @@ test('a kept session survives restart, renews, and can be revoked permanently', 
     return { child, url: 'http://127.0.0.1:' + port };
   }
 
-  const login = (instance, remember) => fetch(instance.url + '/api/session', {
-    method: 'POST', headers: requestHeaders, body: JSON.stringify({ server, username, password, remember }),
+  const login = (instance, remember, address = server, headers = requestHeaders) => fetch(instance.url + '/api/session', {
+    method: 'POST', headers, body: JSON.stringify({ server: address, username, password, remember }),
   });
 
   try {
     const first = await start();
-    const signedIn = await login(first, true);
+    const config = await fetch(first.url + '/api/config');
+    assert.equal((await config.json()).defaultServer, server);
+    const proxyOrigin = 'https://ui.example.com:88';
+    const signedIn = await login(first, true, proxyOrigin + '/', { ...requestHeaders, Origin: proxyOrigin });
     assert.equal(signedIn.status, 200);
-    assert.equal((await signedIn.json()).session.username, username);
+    const account = (await signedIn.json()).session;
+    assert.equal(account.username, username);
+    assert.equal(account.server, server);
     const header = signedIn.headers.get('set-cookie');
     assert.match(header, /HttpOnly; SameSite=Strict; Max-Age=2592000/);
     const cookie = header.split(';', 1)[0];

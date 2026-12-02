@@ -31,7 +31,7 @@ cd syncclipboard-webui
 docker compose up -d --build
 ```
 
-打开 `http://<Docker 宿主机>:5034`，在登录页填写 SyncClipboard 的**服务器地址、账号和密码**。服务器地址使用 WebUI 容器能访问的域名、局域网 IP 或共享 Docker 网络中的服务名。成功连接后，浏览器会记住上次填写的服务器地址。
+打开 `http://<Docker 宿主机>:5034`，在登录页填写 SyncClipboard 的**服务端地址、账号和密码**。服务端地址使用 WebUI 容器能访问的域名、局域网 IP 或共享 Docker 网络中的服务名。可选设置 `SYNC_DEFAULT_SERVER` 来预填地址。成功连接后，浏览器会记住上次使用的服务端地址。
 
 ### 在 Dockge 中部署
 
@@ -42,6 +42,7 @@ docker compose up -d --build
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `SYNC_SERVER_URLS` | 空 | 可选的服务器地址限制，以逗号分隔 |
+| `SYNC_DEFAULT_SERVER` | 空 | 可选的登录页预填地址。填写 WebUI 根地址时也会使用这个服务端 |
 | `WEBUI_PORT` | `5034` | WebUI 对外端口 |
 | `WEBUI_BIND` | `0.0.0.0` | Docker 宿主机绑定地址 |
 | `WEBUI_SHARE_ORIGIN` | 当前 WebUI 地址 | 可选的访客下载地址，例如 `https://clipboard.example.com` |

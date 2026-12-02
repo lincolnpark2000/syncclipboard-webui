@@ -10,6 +10,8 @@ import { ApiError, loginServer, normalizeServer, recordRef, serverAllowlist, Syn
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const allowedServers = serverAllowlist(process.env.SYNC_SERVER_URLS);
+const defaultInput = process.env.SYNC_DEFAULT_SERVER?.trim() || (allowedServers.size === 1 ? [...allowedServers][0] : '');
+const defaultServer = defaultInput ? loginServer(defaultInput, allowedServers) : '';
 const shareBase = process.env.WEBUI_SHARE_ORIGIN?.trim();
 const shareOrigin = shareBase && new URL(normalizeServer(shareBase));
 if (shareOrigin && shareOrigin.pathname !== '/') throw new Error('WEBUI_SHARE_ORIGIN must be a WebUI origin without a path.');
@@ -121,7 +123,11 @@ function checkLoginBudget(req) {
 
 async function signIn(req, res, signal) {
   const { server: input, username, password, remember } = await readObject(req);
-  const server = loginServer(input, allowedServers);
+  const forwardedHost = req.headers['x-forwarded-host']?.split(',')[0].trim();
+  const requestOrigin = URL.parse(req.headers.origin ?? '');
+  const webUIHosts = [req.headers.host, forwardedHost, requestOrigin?.host, shareOrigin?.host]
+    .filter(Boolean).map((host) => host.toLowerCase());
+  const server = loginServer(input, allowedServers, { webUIHosts, defaultServer });
   if (typeof username !== 'string' || !username.trim() || username.length > 256 || username.includes(':')
     || typeof password !== 'string' || !password || password.length > 1024) {
     throw new ApiError(400, '请输入有效的 SyncClipboard 账号和密码。');
@@ -261,7 +267,7 @@ async function api(req, res, url, signal) {
   if (req.headers['sec-fetch-site'] === 'cross-site' || (!['GET', 'HEAD'].includes(method) && req.headers['x-clipboard-ui'] !== '1')) {
     throw new ApiError(403, '请求来源无效。');
   }
-  if (path === '/api/config' && method === 'GET') return json(res, { servers: [...allowedServers], uploadMB });
+  if (path === '/api/config' && method === 'GET') return json(res, { servers: [...allowedServers], defaultServer, uploadMB });
   if (path === '/api/session') {
     if (method === 'POST') return signIn(req, res, signal);
     if (method === 'GET') {
