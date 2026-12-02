@@ -179,12 +179,15 @@ function fileInput(req) {
   return { name, length, type };
 }
 
-async function sendAttachment(res, upstream, inline) {
-  const contentType = inline ? upstream.headers.get('content-type') : 'application/octet-stream';
+async function sendAttachment(res, upstream, action) {
+  const contentType = action === 'preview' ? upstream.headers.get('content-type') : 'application/octet-stream';
   res.setHeader('Content-Type', contentType);
-  if (!inline) {
-    const disposition = upstream.headers.get('content-disposition');
-    res.setHeader('Content-Disposition', /^attachment(?:;|$)/i.test(disposition ?? '') ? disposition : 'attachment');
+  const disposition = upstream.headers.get('content-disposition');
+  const attachment = /^attachment(?:;|$)/i.test(disposition ?? '') ? disposition : null;
+  if (action === 'download') {
+    res.setHeader('Content-Disposition', attachment ?? 'attachment');
+  } else if (action === 'data' && attachment) {
+    res.setHeader('X-Clipboard-Content-Disposition', attachment);
   }
   const length = upstream.headers.get('content-length');
   if (length && !upstream.headers.has('content-encoding')) res.setHeader('Content-Length', length);
@@ -229,7 +232,7 @@ async function api(req, res, url, signal) {
     await client.upload(name, req, length, { Type: type, Text: name, Size: length });
     return json(res, { ok: true });
   }
-  const match = /^\/api\/history\/(Text|Image|File|Group)\/([a-fA-F0-9]{64})(?:\/(download|preview|publish))?$/.exec(path);
+  const match = /^\/api\/history\/(Text|Image|File|Group)\/([a-fA-F0-9]{64})(?:\/(download|data|preview|publish))?$/.exec(path);
   if (match) {
     const [, type, hash, action] = match;
     const ref = recordRef(type, hash);
@@ -242,9 +245,8 @@ async function api(req, res, url, signal) {
       await client.publishRecord(ref);
       return json(res, { ok: true });
     }
-    if (['download', 'preview'].includes(action) && method === 'GET') {
-      const inline = action === 'preview';
-      return sendAttachment(res, await client.attachment(ref, inline), inline);
+    if (['download', 'data', 'preview'].includes(action) && method === 'GET') {
+      return sendAttachment(res, await client.attachment(ref, action === 'preview'), action);
     }
   }
   throw new ApiError(404, '此页面不存在。');

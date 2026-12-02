@@ -4,9 +4,11 @@ import {
   CloudSlash, Database, DeviceMobile, GearSix, Globe, MagnifyingGlass, Monitor, Moon, Palette, Plus,
   SignOut, SlidersHorizontal, Star, Sun, Tag, X,
 } from '@phosphor-icons/react';
-import { api, copyText, json, recordKey, recordUrl } from './api.js';
+import { api, copyImage, copyText, json, recordKey, recordUrl, writeClipboardText } from './api.js';
 import { useHistory } from './history.js';
-import { Composer, dayLabel, Detail, displaySize, kinds, RecordCard, recordDate } from './records.jsx';
+import {
+  Composer, dayLabel, Detail, displaySize, kinds, RecordCard, RecordOptions, recordDate, ShareAttachment,
+} from './records.jsx';
 import { Brand, Empty, IconButton, Login, Notice } from './ui.jsx';
 
 const views = {
@@ -121,7 +123,33 @@ function groupRecords(records, sort) {
   return [...days.values()];
 }
 
-function Timeline({ history, view, sort, search, type, tag, onOpen, onStar, onCopy, busy }) {
+function HistoryTail({ history }) {
+  const marker = useRef(null);
+  const { busy, error, loadMore } = history;
+  const canObserve = typeof IntersectionObserver === 'function';
+
+  useEffect(() => {
+    if (!canObserve || busy || error) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      loadMore();
+    }, { rootMargin: '0px 0px 280px 0px' });
+    observer.observe(marker.current);
+    return () => observer.disconnect();
+  }, [busy, canObserve, error, loadMore]);
+
+  return <div className="history-tail" ref={marker}>
+    {busy && <p className="history-progress" role="status"><ArrowClockwise size={16} className="spin" />正在加载…</p>}
+    {!busy && (error || !canObserve) && <div className="load-more">
+      <button className="button neutral" onClick={loadMore}>
+        {error ? <ArrowClockwise size={16} /> : <ArrowDown size={16} />}{error ? '重试加载' : '加载更多'}
+      </button>
+    </div>}
+  </div>;
+}
+
+function Timeline({ history, view, sort, search, type, tag, onOpen, onCopy, busy }) {
   const { records, more, busy: loading, error, page } = history;
   if (loading && page === 0) {
     return <div role="status" className="timeline-loading">
@@ -141,21 +169,19 @@ function Timeline({ history, view, sort, search, type, tag, onOpen, onStar, onCo
         : '从已连接的设备复制内容，或发送一条新记录。'}
     </Empty>;
   }
+  const groups = groupRecords(records.filter((record) => !record.pinned), sort);
+  const pinned = records.filter((record) => record.pinned);
+  if (pinned.length) groups.unshift({ label: '置顶', records: pinned });
   return <div className="timeline">
-    {groupRecords(records, sort).map(({ date, records: items }) => <section key={date?.toDateString() ?? 'unknown'} className="day">
-      <header className="day-heading"><h2>{dayLabel(date)}</h2></header>
+    {groups.map(({ label, date, records: items }) => <section key={label ?? date?.toDateString() ?? 'unknown'} className="day">
+      <header className="day-heading"><h2>{label ?? dayLabel(date)}</h2></header>
       <div className="record-grid">
-        {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onStar, onCopy }}
+        {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onCopy }}
           busy={busy?.has(recordKey(record))} />)}
       </div>
     </section>)}
     {error && <Notice>{error}</Notice>}
-    {more && <div className="load-more">
-      {!records.length && !loading && <p className="muted">已读取的页面没有符合条件的记录。</p>}
-      <button className="button neutral" disabled={loading} onClick={history.loadMore}>
-        {loading ? <ArrowClockwise size={16} className="spin" /> : <ArrowDown size={16} />}{loading ? '加载中…' : error ? '重试加载' : '加载更多'}
-      </button>
-    </div>}
+    {more && <HistoryTail history={history} />}
   </div>;
 }
 
@@ -306,6 +332,10 @@ function Workspace({ session, config, onSignOut }) {
     toastTimer.current = setTimeout(() => setToast(null), 3600);
   }
 
+  function openRecord(record, action = 'detail') {
+    setDetail({ record, action });
+  }
+
   const selectView = useCallback((item) => {
     if (item === view) {
       if (item === 'search') searchBox.current?.focus();
@@ -340,8 +370,10 @@ function Workspace({ session, config, onSignOut }) {
         notify('记录已删除');
         history.refresh();
       } else {
-        setDetail((open) => open && recordKey(open) === id ? updated : open);
-        notify('修改已保存');
+        setDetail((open) => open && recordKey(open.record) === id ? { ...open, record: updated } : open);
+        if ('pinned' in changes) notify(updated.pinned ? '已置顶' : '已取消置顶');
+        else if ('starred' in changes) notify(updated.starred ? '已收藏' : '已取消收藏');
+        else notify('修改已保存');
         if ((activeTag && changes.tags) || (activeSearch && changes.title)) history.refresh();
       }
     } finally {
@@ -366,10 +398,26 @@ function Workspace({ session, config, onSignOut }) {
     donePublishing();
   }
 
+  function copyLink(record) {
+    const url = new URL(recordUrl(record, 'download'), window.location.origin).href;
+    writeClipboardText(url).then(() => notify('下载链接已复制，打开时需要登录 WebUI'))
+      .catch((error) => notify(error.message || '链接复制失败', true));
+  }
+
   function onCopy(record) {
-    copyText(record).then(() => notify('文本已复制')).catch((error) => {
-      notify(error.name === 'NotAllowedError' ? '浏览器未授权复制，可在详情中手动复制。' : (error.message || '复制失败'), true);
-    });
+    if (record.type === 'Text') {
+      copyText(record).then(() => notify('文本已复制')).catch((error) => {
+        notify(error.name === 'NotAllowedError' ? '浏览器未授权复制，可在详情中手动复制。' : (error.message || '复制失败'), true);
+      });
+    } else if (record.type === 'Image') {
+      if (navigator.clipboard?.write && window.ClipboardItem) {
+        copyImage(record).then(() => notify('图片已复制')).catch(() => openRecord(record, 'copy-image'));
+      } else {
+        openRecord(record, 'copy-image');
+      }
+    } else {
+      copyLink(record);
+    }
   }
 
   return <div className="app">
@@ -383,13 +431,17 @@ function Workspace({ session, config, onSignOut }) {
           <Filters key={view} {...{ type, sort, tag }} tagsEnabled={session.capabilities.tags}
             onType={setType} onSort={setSort} onTag={setTag} />
           {enabled && <Timeline {...{ history, view, sort, type, tag, onCopy }} search={activeSearch}
-            busy={pending} onOpen={setDetail}
-            onStar={(record) => update(record, { starred: !record.starred }).catch((error) => notify(error.message, true))} />}
+            busy={pending} onOpen={openRecord} />}
         </>}
       </main>
     </div>
-    {detail && <Detail key={recordKey(detail)} record={detail} capabilities={session.capabilities} onClose={() => setDetail(null)}
-      onUpdate={update} onCopy={onCopy} onNotify={notify} onPublish={onPublish} />}
+    {detail?.action === 'options' && <RecordOptions key={recordKey(detail.record)} record={detail.record}
+      capabilities={session.capabilities} onClose={() => setDetail(null)} onOpen={openRecord}
+      onUpdate={update} onCopy={onCopy} onCopyLink={copyLink} />}
+    {detail?.action === 'share' && <ShareAttachment key={recordKey(detail.record)} record={detail.record} onClose={() => setDetail(null)} />}
+    {detail && !['options', 'share'].includes(detail.action) && <Detail key={recordKey(detail.record) + '/' + detail.action}
+      record={detail.record} initialAction={detail.action} capabilities={session.capabilities} onClose={() => setDetail(null)}
+      onUpdate={update} onCopy={onCopy} onPublish={onPublish} />}
     {compose && <Composer uploadMB={config.uploadMB} onClose={() => setCompose(false)} onDone={donePublishing} />}
     {toast && <div className={'toast' + (toast.danger ? ' toast-danger' : '')} role="status">
       {toast.danger ? <X size={20} /> : <CheckCircle size={20} weight="fill" />}{toast.text}

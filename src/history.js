@@ -35,14 +35,24 @@ export function useHistory({ view, enabled, type, search, sort, tag }) {
       } while (!task.signal.aborted);
 
       if (task.signal.aborted) return;
-      const records = new Map(existing.map((record) => [recordKey(record), record]));
-      for (const record of matches) records.set(recordKey(record), record);
-      setSnapshot({ key, records: [...records.values()], page, more: result.more, error: '', busy: false, connection: true });
+      setSnapshot((state) => {
+        const visible = state.key === key ? state.records : existing;
+        const records = new Map(visible.map((record) => [recordKey(record), record]));
+        for (const record of matches) {
+          if (!records.has(recordKey(record))) records.set(recordKey(record), record);
+        }
+        return { key, records: [...records.values()], page, more: result.more, error: '', busy: false, connection: true };
+      });
       if (scroll) window.scrollTo({ top: 0 });
     } catch (error) {
       if (task.signal.aborted) return;
       const connection = !error.status || error.status >= 500 ? false : null;
-      setSnapshot({ key, records: existing, page: from - 1, more: true, error: error.message, busy: false, connection });
+      setSnapshot((state) => ({
+        key, records: state.key === key ? state.records : existing,
+        page: from - 1, more: true, error: error.message, busy: false, connection,
+      }));
+    } finally {
+      if (current.current === task) current.current = null;
     }
   }, [key, query]);
 
@@ -53,10 +63,16 @@ export function useHistory({ view, enabled, type, search, sort, tag }) {
   }, [enabled, load]);
 
   const displayed = snapshot.key === key ? snapshot : fresh;
+  const loadMore = useCallback(() => {
+    if (enabled && displayed.more && !displayed.busy && !current.current) {
+      return load(displayed.page + 1, displayed.records);
+    }
+  }, [enabled, displayed, load]);
+
   return {
     ...displayed,
     refresh: () => load(1, [], true),
-    loadMore: () => load(displayed.page + 1, displayed.records),
+    loadMore,
     replace: (updated) => setSnapshot((value) => ({
       ...value,
       records: value.records.map((record) => recordKey(record) === recordKey(updated) ? updated : record)

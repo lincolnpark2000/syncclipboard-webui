@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowClockwise, ArrowDown, DownloadSimple, ArrowSquareOut, ClipboardText, Clock, Copy, File as FileIcon,
-  FileArchive, FileCode, FilePdf, FileText, Image, PaperPlaneTilt, PencilSimple,
-  PushPin, Star, Tag, TextT, Trash, UploadSimple,
+  ArrowClockwise, ArrowDown, DownloadSimple, ArrowSquareOut, ClipboardText, Clock, Copy, DotsThree, File as FileIcon,
+  FileArchive, FileCode, FilePdf, FileText, Image, LinkSimple, PaperPlaneTilt, PencilSimple,
+  PushPin, ShareNetwork, Star, Tag, TextT, Trash, UploadSimple,
 } from '@phosphor-icons/react';
-import { api, copyImage, copyText, json, recordText, recordUrl } from './api.js';
+import { api, json, recordText, recordUrl, request } from './api.js';
 import { Dialog, IconButton, Notice } from './ui.jsx';
 
 export const kinds = {
@@ -87,12 +87,18 @@ function FilePreview({ record }) {
   </div>;
 }
 
-export function RecordCard({ record, sort, onOpen, onStar, onCopy, busy }) {
+function copyLabel(record) {
+  if (record.type === 'Text') return '复制文本';
+  if (!record.hasData) return '';
+  return record.type === 'Image' ? '复制图片' : '复制下载链接';
+}
+
+export function RecordCard({ record, sort, onOpen, onCopy, busy }) {
   const { label, icon: KindIcon, color } = kinds[record.type];
   const timestamp = recordDate(record, sort);
   const preview = record.type === 'Text' ? textPreview(record) : '';
   const size = record.type === 'Text' ? '' : displaySize(record.size);
-  const downloadable = record.type !== 'Text' && record.hasData;
+  const labelForCopy = copyLabel(record);
   return <article className={'record-card kind-' + color}>
     <button className="record-open" type="button" onClick={() => onOpen(record)} aria-label={'打开 ' + recordTitle(record)}>
       <span className="record-visual" aria-hidden="true">
@@ -104,6 +110,7 @@ export function RecordCard({ record, sort, onOpen, onStar, onCopy, busy }) {
         <h3>{recordTitle(record)}</h3>
         {preview && <p>{preview}</p>}
         <div className="record-meta">
+          {record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
           {record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
           {timestamp && <time dateTime={timestamp.toISOString()}>{timeFormatter.format(timestamp)}</time>}
           {record.type !== 'Text' && <span>{[label, size].filter(Boolean).join(' · ')}</span>}
@@ -112,37 +119,162 @@ export function RecordCard({ record, sort, onOpen, onStar, onCopy, busy }) {
       </div>
     </button>
     <div className="record-actions">
-      <IconButton icon={Star} size={18} label={record.starred ? '取消收藏' : '收藏'}
-        className={record.starred ? 'is-starred' : ''} iconWeight={record.starred ? 'fill' : 'regular'}
-        aria-pressed={record.starred} onClick={() => onStar(record)} disabled={busy} />
-      {record.type === 'Text' && <IconButton icon={Copy} size={18} label="复制文本" onClick={() => onCopy(record)} />}
-      {downloadable && <a className="icon-button" href={recordUrl(record, 'download')} download title="下载附件" aria-label="下载附件">
-        <DownloadSimple size={18} />
-      </a>}
+      {labelForCopy && <IconButton icon={labelForCopy === '复制下载链接' ? LinkSimple : Copy} size={18}
+        label={labelForCopy} onClick={() => onCopy(record)} />}
+      <IconButton icon={DotsThree} size={23} label="更多操作" aria-haspopup="dialog"
+        onClick={() => onOpen(record, 'options')} disabled={busy} />
     </div>
   </article>;
 }
 
-export function Detail({ record, capabilities, onClose, onUpdate, onCopy, onNotify, onPublish }) {
+function ActionButton({ icon: Icon, label, active, danger, onClick, disabled }) {
+  return <button type="button" className={'record-menu-item' + (danger ? ' destructive' : '')}
+    onClick={onClick} disabled={disabled} aria-pressed={active}>
+    <Icon size={18} weight={active ? 'fill' : 'regular'} />{label}
+  </button>;
+}
+
+export function RecordOptions({ record, capabilities, onClose, onOpen, onUpdate, onCopy, onCopyLink }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const attachment = record.type !== 'Text' && record.hasData;
+  const labelForCopy = copyLabel(record);
+  const editable = capabilities.title || capabilities.tags;
+  const canShareFile = attachment && typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+
+  async function toggle(field) {
+    setBusy(true);
+    setError('');
+    try {
+      await onUpdate(record, { [field]: !record[field] });
+    } catch (issue) {
+      setError(issue.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Dialog title="记录操作" onClose={onClose} busy={busy} panelClass="record-menu">
+    <div className="record-menu-content">
+      <p className="record-menu-title">{recordTitle(record)}</p>
+      {error && <Notice>{error}</Notice>}
+      <div className="record-menu-grid">
+        <ActionButton icon={ArrowSquareOut} label="查看详情" disabled={busy} onClick={() => onOpen(record)} />
+        {labelForCopy && <ActionButton icon={labelForCopy === '复制下载链接' ? LinkSimple : Copy} label={labelForCopy}
+          disabled={busy} onClick={() => { onClose(); onCopy(record); }} />}
+        {attachment && <a className="record-menu-item" href={recordUrl(record, 'download')} download
+          aria-disabled={busy || undefined} onClick={(event) => { if (busy) event.preventDefault(); }}>
+          <DownloadSimple size={18} />下载附件
+        </a>}
+        {canShareFile && <ActionButton icon={ShareNetwork} label="系统分享" disabled={busy} onClick={() => onOpen(record, 'share')} />}
+        {attachment && record.type === 'Image' && <ActionButton icon={LinkSimple} label="复制下载链接" disabled={busy}
+          onClick={() => { onClose(); onCopyLink(record); }} />}
+        <ActionButton icon={Star} active={record.starred} label={record.starred ? '取消收藏' : '收藏'}
+          disabled={busy} onClick={() => toggle('starred')} />
+        <ActionButton icon={PushPin} active={record.pinned} label={record.pinned ? '取消置顶' : '置顶'}
+          disabled={busy} onClick={() => toggle('pinned')} />
+        {editable && <ActionButton icon={Tag} label={capabilities.title && capabilities.tags ? '编辑标题和标签' : capabilities.tags ? '编辑标签' : '编辑标题'}
+          disabled={busy} onClick={() => onOpen(record, 'edit')} />}
+        {(record.type === 'Text' || record.hasData) && <ActionButton icon={PaperPlaneTilt} label="同步到设备"
+          disabled={busy} onClick={() => onOpen(record, 'publish')} />}
+        <ActionButton icon={Trash} label="删除记录" danger disabled={busy} onClick={() => onOpen(record, 'delete')} />
+      </div>
+    </div>
+  </Dialog>;
+}
+
+function sharedFilename(response, record) {
+  const disposition = response.headers.get('x-clipboard-content-disposition') ?? '';
+  const utf8 = /filename\*=utf-8''([^;]+)/i.exec(disposition)?.[1];
+  let name = /filename="([^"]+)"/i.exec(disposition)?.[1];
+  if (utf8) {
+    try { name = decodeURIComponent(utf8.trim()); } catch { /* Use the regular filename. */ }
+  }
+  return (name || (record.type === 'Group' ? 'clipboard-files.zip' : record.text.trim()))
+    .split(/[\\/]/).pop() || 'clipboard-attachment';
+}
+
+const shareMediaTypes = new Map([
+  ['pdf', 'application/pdf'], ['zip', 'application/zip'], ['txt', 'text/plain'], ['csv', 'text/csv'],
+  ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['heic', 'image/heic'],
+  ['gif', 'image/gif'], ['webp', 'image/webp'], ['mp4', 'video/mp4'], ['mp3', 'audio/mpeg'],
+]);
+
+export function ShareAttachment({ record, onClose }) {
+  const [attachment, setAttachment] = useState(null);
+  const [preparing, setPreparing] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function prepare() {
+      try {
+        const response = await request(recordUrl(record, 'data'), { signal: controller.signal });
+        if (response.status === 204) throw new Error('服务器没有返回附件数据。');
+        const name = sharedFilename(response, record);
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
+        const extension = /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase();
+        const file = new File([blob], name, { type: shareMediaTypes.get(extension) ?? blob.type });
+        if (navigator.canShare({ files: [file] })) setAttachment(file);
+        else setError('浏览器不支持分享此文件格式，可以下载附件。');
+      } catch (issue) {
+        if (!controller.signal.aborted) setError(issue.message);
+      } finally {
+        if (!controller.signal.aborted) setPreparing(false);
+      }
+    }
+    prepare();
+    return () => controller.abort();
+  }, [record]);
+
+  async function share() {
+    setError('');
+    try {
+      await navigator.share({ files: [attachment] });
+      onClose();
+    } catch (issue) {
+      if (issue.name !== 'AbortError') setError('系统分享失败，可以下载附件。');
+    }
+  }
+
+  return <Dialog title="分享附件" onClose={onClose} panelClass="record-menu">
+    <div className="record-menu-content">
+      <p className="record-menu-title">{attachment?.name ?? recordTitle(record)}</p>
+      {preparing && <p className="muted" role="status">正在准备附件…</p>}
+      {error && <Notice>{error}</Notice>}
+      <div className="button-row">
+        <a className="button neutral" href={recordUrl(record, 'download')} download><DownloadSimple size={17} />下载附件</a>
+        <button className="button primary" disabled={!attachment} onClick={share}><ShareNetwork size={17} />打开系统分享</button>
+      </div>
+    </div>
+  </Dialog>;
+}
+
+export function Detail({ record, capabilities, initialAction, onClose, onUpdate, onCopy, onPublish }) {
   const [content, setContent] = useState(null);
   const [fullError, setFullError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [confirm, setConfirm] = useState('');
-  const [editing, setEditing] = useState(false);
+  const [confirm, setConfirm] = useState(initialAction === 'delete' || initialAction === 'publish' ? initialAction : '');
+  const [editing, setEditing] = useState(initialAction === 'edit');
   const [title, setTitle] = useState(record.title);
   const [tags, setTags] = useState(record.tags.join('，'));
   const kind = kinds[record.type];
   const time = recordDate(record);
+  const showPreview = initialAction === 'detail' || initialAction === 'copy-image';
+  const heading = {
+    'copy-image': '复制图片', edit: '编辑记录', publish: '同步到设备', delete: '删除记录',
+  }[initialAction] ?? '记录详情';
 
   useEffect(() => {
     let current = true;
-    if (record.type === 'Text' && record.hasData && !record.deleted) {
+    if (showPreview && record.type === 'Text' && record.hasData && !record.deleted) {
       recordText(record).then((text) => { if (current) setContent(text); })
         .catch(() => { if (current) setFullError('完整文本暂时无法读取，以下为服务器保留的预览。'); });
     }
     return () => { current = false; };
-  }, [record.type, record.hash, record.hasData, record.deleted]);
+  }, [record.type, record.hash, record.hasData, record.deleted, showPreview]);
 
   async function change(task) {
     setBusy(true);
@@ -157,7 +289,7 @@ export function Detail({ record, capabilities, onClose, onUpdate, onCopy, onNoti
     }
   }
 
-  return <Dialog title="记录详情" onClose={onClose} busy={busy} panelClass="detail-dialog">
+  return <Dialog title={heading} onClose={onClose} busy={busy} panelClass="detail-dialog">
     <div className="detail-content">
       <div className="detail-meta kind-violet">
         <span className={'type-tag kind-' + kind.color}><kind.icon size={15} />{kind.label}</span>
@@ -165,14 +297,17 @@ export function Detail({ record, capabilities, onClose, onUpdate, onCopy, onNoti
       </div>
       <h3 className="detail-title">{recordTitle(record)}</h3>
       {record.tags.length > 0 && <div className="tags">{record.tags.map((tag) => <span key={tag}><Tag size={13} />{tag}</span>)}</div>}
-      {record.type === 'Text' && <>
+      {showPreview && record.type === 'Text' && <>
         {fullError && <Notice>{fullError}</Notice>}
         {record.hasData && content === null && !record.deleted && !fullError && <p className="muted">正在读取完整文本…</p>}
         <pre className="detail-text">{content ?? record.text}</pre>
       </>}
-      {record.type === 'Image' && !record.deleted && <div className="detail-image"><Thumbnail record={record} /></div>}
-      {!['Text', 'Image'].includes(record.type) && <FilePreview record={record} />}
-      {record.type === 'Group' && <ul className="group-files" aria-label="文件组内容">
+      {showPreview && record.type === 'Image' && !record.deleted && <>
+        {initialAction === 'copy-image' && <p className="muted">长按图片或打开图片的右键菜单，选择「拷贝图片」。</p>}
+        <div className="detail-image"><Thumbnail record={record} /></div>
+      </>}
+      {showPreview && !['Text', 'Image'].includes(record.type) && <FilePreview record={record} />}
+      {showPreview && record.type === 'Group' && <ul className="group-files" aria-label="文件组内容">
         {groupFiles(record).map((name, index) => <li key={index}><FileIcon size={16} />{name}</li>)}
       </ul>}
       {editing && <form className="edit-form" onSubmit={(event) => {
@@ -188,12 +323,13 @@ export function Detail({ record, capabilities, onClose, onUpdate, onCopy, onNoti
             ...(capabilities.tags ? { tags: values } : {}),
           });
           setEditing(false);
+          if (initialAction === 'edit') onClose();
         });
       }}>
         {capabilities.title && <label>自定义标题<input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={256} required={Boolean(record.title)} /></label>}
         {capabilities.tags && <label>标签<input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="用逗号分隔标签" /></label>}
         <div className="button-row">
-          <button type="button" className="button quiet" onClick={() => setEditing(false)} disabled={busy}>取消</button>
+          <button type="button" className="button quiet" onClick={initialAction === 'edit' ? onClose : () => setEditing(false)} disabled={busy}>取消</button>
           <button className="button primary" disabled={busy}>保存</button>
         </div>
       </form>}
@@ -202,7 +338,7 @@ export function Detail({ record, capabilities, onClose, onUpdate, onCopy, onNoti
         <p>{confirm === 'delete' ? '从服务器历史中删除这条记录？部分服务端可能同时清理附件。'
           : '将这条记录设为服务器当前剪贴板？已连接的设备可能随之更新。'}</p>
         <div className="button-row">
-          <button className="button quiet" disabled={busy} onClick={() => setConfirm('')}>取消</button>
+          <button className="button quiet" disabled={busy} onClick={initialAction === confirm ? onClose : () => setConfirm('')}>取消</button>
           <button className={'button ' + (confirm === 'delete' ? 'danger' : 'primary')} disabled={busy}
             onClick={() => change(() => confirm === 'delete' ? onUpdate(record, { isDelete: true }) : onPublish(record))}>
             {confirm === 'delete' ? '确认删除' : '确认同步'}
@@ -219,11 +355,8 @@ export function Detail({ record, capabilities, onClose, onUpdate, onCopy, onNoti
         {record.type === 'Text' && <button className="button primary" onClick={() => onCopy(record)}><Copy size={17} />复制文本</button>}
         {record.type !== 'Text' && record.hasData &&
           <a className="button primary" href={recordUrl(record, 'download')} download><DownloadSimple size={17} />下载附件</a>}
-        {record.type === 'Image' && record.hasData && navigator.clipboard?.write && window.ClipboardItem &&
-          <button className="button neutral" disabled={busy} onClick={() => change(async () => {
-            await copyImage(record);
-            onNotify('图片已复制');
-          })}><Copy size={17} />复制图片</button>}
+        {record.type === 'Image' && record.hasData && initialAction !== 'copy-image' &&
+          <button className="button neutral" disabled={busy} onClick={() => onCopy(record)}><Copy size={17} />复制图片</button>}
         <button className="button neutral" disabled={busy} onClick={() => change(() => onUpdate(record, { starred: !record.starred }))}>
           <Star size={17} weight={record.starred ? 'fill' : 'regular'} />{record.starred ? '取消收藏' : '收藏'}
         </button>

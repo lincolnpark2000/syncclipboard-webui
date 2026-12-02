@@ -28,35 +28,38 @@ export const recordKey = (record) => record.type + '/' + record.hash;
 export const recordUrl = (record, action = '') => '/api/history/' + recordKey(record) + (action && '/' + action);
 
 export async function recordText(record) {
-  if (record.hasData) return (await request(recordUrl(record, 'download'))).text();
+  if (record.hasData) return (await request(recordUrl(record, 'data'))).text();
   return record.text;
 }
 
+export async function writeClipboardText(text) {
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
+  const field = document.createElement('textarea');
+  field.className = 'clipboard-fallback';
+  field.readOnly = true;
+  field.value = text;
+  (document.querySelector('dialog[open]') ?? document.body).append(field);
+  field.select();
+  field.setSelectionRange(0, text.length);
+  try {
+    if (!document.execCommand('copy')) throw new Error('浏览器未授权复制，可在详情中手动选择。');
+  } finally {
+    field.remove();
+  }
+}
+
 export function copyText(record) {
-  if (record.hasData && navigator.clipboard?.write && window.ClipboardItem) {
+  if (!record.hasData) return writeClipboardText(record.text);
+  if (navigator.clipboard?.write && window.ClipboardItem) {
     const text = recordText(record).then((value) => new Blob([value], { type: 'text/plain' }));
     return navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]);
   }
-  if (navigator.clipboard?.writeText) {
-    return record.hasData ? recordText(record).then((text) => navigator.clipboard.writeText(text))
-      : navigator.clipboard.writeText(record.text);
-  }
-  return recordText(record).then((text) => {
-    const field = document.createElement('textarea');
-    field.className = 'clipboard-fallback';
-    field.value = text;
-    (document.querySelector('dialog[open]') ?? document.body).append(field);
-    field.select();
-    try {
-      if (!document.execCommand('copy')) throw new Error('浏览器未授权复制，可打开详情手动复制。');
-    } finally {
-      field.remove();
-    }
-  });
+  return recordText(record).then(writeClipboardText);
 }
 
-export function copyImage(record) {
-  const png = request(recordUrl(record, 'preview')).then(async (response) => {
+export async function copyImage(record) {
+  const controller = new AbortController();
+  const png = request(recordUrl(record, 'preview'), { signal: controller.signal }).then(async (response) => {
     const source = await response.blob();
     if (source.type === 'image/png') return source;
     const bitmap = await createImageBitmap(source);
@@ -70,5 +73,12 @@ export function copyImage(record) {
       else reject(new Error('无法转换这张图片。'));
     }, 'image/png'));
   });
-  return navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+  // A browser can decline the write before it asks for the image payload.
+  png.catch(() => {});
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+  } catch (error) {
+    controller.abort();
+    throw error;
+  }
 }
