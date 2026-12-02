@@ -90,7 +90,7 @@ function FilePreview({ record }) {
 function copyLabel(record) {
   if (record.type === 'Text') return '复制文本';
   if (!record.hasData) return '';
-  return record.type === 'Image' ? '复制图片' : '复制下载链接';
+  return record.type === 'Image' ? '复制图片' : '复制分享链接';
 }
 
 export function RecordCard({ record, sort, onOpen, onCopy, busy }) {
@@ -119,7 +119,7 @@ export function RecordCard({ record, sort, onOpen, onCopy, busy }) {
       </div>
     </button>
     <div className="record-actions">
-      {labelForCopy && <IconButton icon={labelForCopy === '复制下载链接' ? LinkSimple : Copy} size={18}
+      {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={18}
         label={labelForCopy} onClick={() => onCopy(record)} />}
       <IconButton icon={DotsThree} size={23} label="更多操作" aria-haspopup="dialog"
         onClick={() => onOpen(record, 'options')} disabled={busy} />
@@ -160,14 +160,14 @@ export function RecordOptions({ record, capabilities, onClose, onOpen, onUpdate,
       {error && <Notice>{error}</Notice>}
       <div className="record-menu-grid">
         <ActionButton icon={ArrowSquareOut} label="查看详情" disabled={busy} onClick={() => onOpen(record)} />
-        {labelForCopy && <ActionButton icon={labelForCopy === '复制下载链接' ? LinkSimple : Copy} label={labelForCopy}
+        {labelForCopy && <ActionButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} label={labelForCopy}
           disabled={busy} onClick={() => { onClose(); onCopy(record); }} />}
         {attachment && <a className="record-menu-item" href={recordUrl(record, 'download')} download
           aria-disabled={busy || undefined} onClick={(event) => { if (busy) event.preventDefault(); }}>
           <DownloadSimple size={18} />下载附件
         </a>}
         {canShareFile && <ActionButton icon={ShareNetwork} label="系统分享" disabled={busy} onClick={() => onOpen(record, 'share')} />}
-        {attachment && record.type === 'Image' && <ActionButton icon={LinkSimple} label="复制下载链接" disabled={busy}
+        {attachment && record.type === 'Image' && <ActionButton icon={LinkSimple} label="复制分享链接" disabled={busy}
           onClick={() => { onClose(); onCopyLink(record); }} />}
         <ActionButton icon={Star} active={record.starred} label={record.starred ? '取消收藏' : '收藏'}
           disabled={busy} onClick={() => toggle('starred')} />
@@ -251,20 +251,21 @@ export function ShareAttachment({ record, onClose }) {
   </Dialog>;
 }
 
-export function Detail({ record, capabilities, initialAction, onClose, onUpdate, onCopy, onPublish }) {
+export function Detail({ record, capabilities, initialAction, onClose, onUpdate, onCopy, onCopyLink, onPublish }) {
   const [content, setContent] = useState(null);
   const [fullError, setFullError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [copied, setCopied] = useState('');
   const [confirm, setConfirm] = useState(initialAction === 'delete' || initialAction === 'publish' ? initialAction : '');
   const [editing, setEditing] = useState(initialAction === 'edit');
   const [title, setTitle] = useState(record.title);
   const [tags, setTags] = useState(record.tags.join('，'));
   const kind = kinds[record.type];
   const time = recordDate(record);
-  const showPreview = initialAction === 'detail' || initialAction === 'copy-image';
+  const showPreview = initialAction === 'detail';
   const heading = {
-    'copy-image': '复制图片', edit: '编辑记录', publish: '同步到设备', delete: '删除记录',
+    edit: '编辑记录', publish: '同步到设备', delete: '删除记录',
   }[initialAction] ?? '记录详情';
 
   useEffect(() => {
@@ -289,6 +290,12 @@ export function Detail({ record, capabilities, initialAction, onClose, onUpdate,
     }
   }
 
+  function copyContent() {
+    setCopied('');
+    setError('');
+    onCopy(record, (message, failed) => (failed ? setError : setCopied)(message));
+  }
+
   return <Dialog title={heading} onClose={onClose} busy={busy} panelClass="detail-dialog">
     <div className="detail-content">
       <div className="detail-meta kind-violet">
@@ -302,10 +309,7 @@ export function Detail({ record, capabilities, initialAction, onClose, onUpdate,
         {record.hasData && content === null && !record.deleted && !fullError && <p className="muted">正在读取完整文本…</p>}
         <pre className="detail-text">{content ?? record.text}</pre>
       </>}
-      {showPreview && record.type === 'Image' && !record.deleted && <>
-        {initialAction === 'copy-image' && <p className="muted">长按图片或打开图片的右键菜单，选择「拷贝图片」。</p>}
-        <div className="detail-image"><Thumbnail record={record} /></div>
-      </>}
+      {showPreview && record.type === 'Image' && !record.deleted && <div className="detail-image"><Thumbnail record={record} /></div>}
       {showPreview && !['Text', 'Image'].includes(record.type) && <FilePreview record={record} />}
       {showPreview && record.type === 'Group' && <ul className="group-files" aria-label="文件组内容">
         {groupFiles(record).map((name, index) => <li key={index}><FileIcon size={16} />{name}</li>)}
@@ -334,6 +338,7 @@ export function Detail({ record, capabilities, initialAction, onClose, onUpdate,
         </div>
       </form>}
       {error && <Notice>{error}</Notice>}
+      {copied && <p className="muted" role="status">{copied}</p>}
       {confirm && <div className="confirm">
         <p>{confirm === 'delete' ? '从服务器历史中删除这条记录？部分服务端可能同时清理附件。'
           : '将这条记录设为服务器当前剪贴板？已连接的设备可能随之更新。'}</p>
@@ -352,11 +357,13 @@ export function Detail({ record, capabilities, initialAction, onClose, onUpdate,
           onClick={() => change(() => onUpdate(record, { isDelete: false }))}>尝试恢复文本</button>}
         <span className="muted">可恢复范围由 SyncClipboard 服务端决定。</span>
       </> : <>
-        {record.type === 'Text' && <button className="button primary" onClick={() => onCopy(record)}><Copy size={17} />复制文本</button>}
+        {record.type === 'Text' && <button className="button primary" onClick={copyContent}><Copy size={17} />复制文本</button>}
         {record.type !== 'Text' && record.hasData &&
           <a className="button primary" href={recordUrl(record, 'download')} download><DownloadSimple size={17} />下载附件</a>}
-        {record.type === 'Image' && record.hasData && initialAction !== 'copy-image' &&
-          <button className="button neutral" disabled={busy} onClick={() => onCopy(record)}><Copy size={17} />复制图片</button>}
+        {record.type === 'Image' && record.hasData &&
+          <button className="button neutral" disabled={busy} onClick={copyContent}><Copy size={17} />复制图片</button>}
+        {record.type !== 'Text' && record.hasData &&
+          <button className="button neutral" disabled={busy} onClick={() => { onClose(); onCopyLink(record); }}><LinkSimple size={17} />复制分享链接</button>}
         <button className="button neutral" disabled={busy} onClick={() => change(() => onUpdate(record, { starred: !record.starred }))}>
           <Star size={17} weight={record.starred ? 'fill' : 'regular'} />{record.starred ? '取消收藏' : '收藏'}
         </button>

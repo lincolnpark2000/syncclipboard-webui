@@ -5,21 +5,27 @@ import { extname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { SessionStore } from './sessions.mjs';
-import { ApiError, loginServer, recordRef, serverAllowlist, SyncClipboard } from './syncclipboard.mjs';
+import { EncryptedStore } from './sessions.mjs';
+import { ApiError, loginServer, normalizeServer, recordRef, serverAllowlist, SyncClipboard } from './syncclipboard.mjs';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const allowedServers = serverAllowlist(process.env.SYNC_SERVER_URLS);
+const shareBase = process.env.WEBUI_SHARE_ORIGIN?.trim();
+const shareOrigin = shareBase && new URL(normalizeServer(shareBase));
+if (shareOrigin && shareOrigin.pathname !== '/') throw new Error('WEBUI_SHARE_ORIGIN must be a WebUI origin without a path.');
 const uploadMB = Number(process.env.MAX_UPLOAD_MB || 128);
 if (!Number.isInteger(uploadMB) || uploadMB < 1 || uploadMB > 2048) {
   throw new Error('MAX_UPLOAD_MB must be an integer from 1 to 2048.');
 }
 const uploadLimit = uploadMB * 1024 * 1024;
 const cookieName = 'syncclip_session';
-const sessions = new SessionStore(process.env.SESSION_DIR || fileURLToPath(new URL('../.session-data/', import.meta.url)));
+const dataDirectory = process.env.SESSION_DIR || fileURLToPath(new URL('../.session-data/', import.meta.url));
+const sessions = new EncryptedStore(dataDirectory);
+const shares = new EncryptedStore(dataDirectory, 'shares.enc');
 const attempts = new Map();
 const day = 86_400_000;
 const rememberLifetime = 30 * day;
+const shareLifetime = 7 * day;
 const loginWindow = 5 * 60_000;
 const staticTypes = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -29,10 +35,12 @@ const staticTypes = {
 
 setInterval(() => {
   const now = Date.now();
-  try {
-    sessions.prune(now);
-  } catch (error) {
-    console.error('Could not prune sessions:', error.code ?? error.name);
+  for (const store of [sessions, shares]) {
+    try {
+      store.prune(now);
+    } catch (error) {
+      console.error('Could not prune expired entries:', error.code ?? error.name);
+    }
   }
   for (const [ip, attempt] of attempts) if (attempt.expires <= now) attempts.delete(ip);
 }, 60_000).unref();
@@ -196,20 +204,55 @@ function fileInput(req) {
   return { name, length, type };
 }
 
-async function sendAttachment(res, upstream, action) {
+async function sendAttachment(res, upstream, action, { head = false, fallbackName } = {}) {
   const contentType = action === 'preview' ? upstream.headers.get('content-type') : 'application/octet-stream';
   res.setHeader('Content-Type', contentType);
   const disposition = upstream.headers.get('content-disposition');
   const attachment = /^attachment(?:;|$)/i.test(disposition ?? '') ? disposition : null;
   if (action === 'download') {
-    res.setHeader('Content-Disposition', attachment ?? 'attachment');
+    res.setHeader('Content-Disposition', attachment ?? (fallbackName
+      ? "attachment; filename*=UTF-8''" + encodeURIComponent(fallbackName.toWellFormed()).replace(/['()*]/g, (char) => '%' + char.charCodeAt(0).toString(16))
+      : 'attachment'));
   } else if (action === 'data' && attachment) {
     res.setHeader('X-Clipboard-Content-Disposition', attachment);
   }
   const length = upstream.headers.get('content-length');
   if (length && !upstream.headers.has('content-encoding')) res.setHeader('Content-Length', length);
-  if (upstream.body) await pipeline(Readable.fromWeb(upstream.body), res);
-  else res.end();
+  if (head) await upstream.body?.cancel();
+  else if (upstream.body) return pipeline(Readable.fromWeb(upstream.body), res);
+  res.end();
+}
+
+async function createShare(res, client, session, ref) {
+  if (ref.type === 'Text') throw new ApiError(400, '此记录没有可分享的附件。');
+  const record = await client.detail(ref);
+  if (record.deleted || !record.hasData) throw new ApiError(404, '此记录没有可分享的附件。');
+  const token = randomBytes(24).toString('base64url');
+  const expires = Date.now() + shareLifetime;
+  shares.save(token, { ref, server: session.server, authorization: session.authorization, expires });
+  const path = '/share/' + token;
+  return json(res, { url: shareOrigin ? new URL(path, shareOrigin).href : path }, 201);
+}
+
+async function downloadShare(req, res, path, signal) {
+  if (!['GET', 'HEAD'].includes(req.method)) throw new ApiError(405, '请求方法无效。');
+  const token = /^\/share\/([A-Za-z0-9_-]{32})$/.exec(path)?.[1];
+  const share = shares.get(token);
+  const unavailable = new ApiError(404, '此下载链接无效、已过期，或附件已被删除。');
+  if (!share || (allowedServers.size && !allowedServers.has(share.server))) throw unavailable;
+  const client = new SyncClipboard(share.server, share.authorization, signal);
+  try {
+    const record = await client.detail(share.ref);
+    if (record.deleted || !record.hasData) throw unavailable;
+    const upstream = await client.attachment(share.ref);
+    if (upstream.status === 204) throw unavailable;
+    const fallbackName = record.type === 'Group' ? 'clipboard-files.zip'
+      : record.text.split(/[\\/]/).pop().replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 240) || 'clipboard-attachment';
+    return sendAttachment(res, upstream, 'download', { head: req.method === 'HEAD', fallbackName });
+  } catch (error) {
+    if (error instanceof ApiError && [401, 403, 404, 410].includes(error.status)) throw unavailable;
+    throw error;
+  }
 }
 
 async function api(req, res, url, signal) {
@@ -249,10 +292,11 @@ async function api(req, res, url, signal) {
     await client.upload(name, req, length, { Type: type, Text: name, Size: length });
     return json(res, { ok: true });
   }
-  const match = /^\/api\/history\/(Text|Image|File|Group)\/([a-fA-F0-9]{64})(?:\/(download|data|preview|publish))?$/.exec(path);
+  const match = /^\/api\/history\/(Text|Image|File|Group)\/([a-fA-F0-9]{64})(?:\/(download|data|preview|publish|share))?$/.exec(path);
   if (match) {
     const [, type, hash, action] = match;
     const ref = recordRef(type, hash);
+    if (action === 'share' && method === 'POST') return createShare(res, client, session, ref);
     if (!action && method === 'GET') return json(res, await client.detail(ref));
     if (!action && method === 'PATCH') {
       const changes = updateInput(await readObject(req), session.capabilities);
@@ -301,6 +345,7 @@ const server = createServer({ requestTimeout: 600_000 }, async (req, res) => {
   try {
     url = new URL(req.url, 'http://webui.local');
     if (url.pathname.startsWith('/api/')) await api(req, res, url, controller.signal);
+    else if (url.pathname.startsWith('/share/')) await downloadShare(req, res, url.pathname, controller.signal);
     else await asset(req, res, url.pathname);
   } catch (error) {
     if (res.destroyed) return;

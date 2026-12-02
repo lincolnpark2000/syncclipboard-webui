@@ -5,7 +5,7 @@ import { join } from 'node:path';
 const format = Buffer.from('SCW1');
 const nonceLength = 12;
 const tagLength = 16;
-const maxSessions = 512;
+const maxEntries = 512;
 const algorithm = 'aes-256-gcm';
 
 function readKey(path, dataPath) {
@@ -40,14 +40,14 @@ function readSessions(path, key) {
   }
 }
 
-export class SessionStore {
+export class EncryptedStore {
   #key;
   #path;
   #sessions;
 
-  constructor(directory) {
+  constructor(directory, filename = 'sessions.enc') {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    this.#path = join(directory, 'sessions.enc');
+    this.#path = join(directory, filename);
     this.#key = readKey(join(directory, 'session.key'), this.#path);
     this.#sessions = readSessions(this.#path, this.#key);
     this.prune();
@@ -63,7 +63,7 @@ export class SessionStore {
     next.delete(replaces);
     next.delete(id);
     next.set(id, session);
-    if (next.size > maxSessions) next.delete(next.keys().next().value);
+    if (next.size > maxEntries) next.delete(next.keys().next().value);
     this.#commit(next);
   }
 

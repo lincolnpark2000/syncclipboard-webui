@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { SessionStore } from '../server/sessions.mjs';
+import { EncryptedStore } from '../server/sessions.mjs';
 
 const entry = fileURLToPath(new URL('../server/index.mjs', import.meta.url));
 
@@ -70,7 +70,7 @@ test('a kept session survives restart, renews, and can be revoked permanently', 
     assert(!encrypted.includes(password));
     await stop(first.child);
 
-    const store = new SessionStore(directory);
+    const store = new EncryptedStore(directory);
     store.save(id, { ...store.get(id), expires: Date.now() + 60_000 });
     const second = await start();
     const restored = await fetch(second.url + '/api/session', { headers: { Cookie: cookie } });

@@ -58,27 +58,48 @@ export function copyText(record) {
 }
 
 export async function copyImage(record) {
+  if (!window.isSecureContext) throw new Error('当前是 HTTP 地址，请用 HTTPS 打开 WebUI 后复制图片。');
+  if (!navigator.clipboard?.write || !window.ClipboardItem) {
+    throw new Error('当前浏览器不支持直接复制图片。');
+  }
   const controller = new AbortController();
-  const png = request(recordUrl(record, 'preview'), { signal: controller.signal }).then(async (response) => {
-    const source = await response.blob();
-    if (source.type === 'image/png') return source;
-    const bitmap = await createImageBitmap(source);
-    const canvas = document.createElement('canvas');
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    canvas.getContext('2d').drawImage(bitmap, 0, 0);
-    bitmap.close();
-    return new Promise((resolve, reject) => canvas.toBlob((blob) => {
-      if (blob) resolve(blob);
-      else reject(new Error('无法转换这张图片。'));
-    }, 'image/png'));
+  let loadError;
+  const png = loadPng(record, controller.signal).catch((error) => {
+    loadError = error;
+    throw error;
   });
-  // A browser can decline the write before it asks for the image payload.
   png.catch(() => {});
   try {
+    // Safari must start the write in the click handler, before the image finishes loading.
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
   } catch (error) {
     controller.abort();
+    if (loadError) throw loadError;
+    if (error.name === 'NotAllowedError') throw new Error('浏览器未允许复制图片，请再点一次复制。');
     throw error;
+  }
+}
+
+async function loadPng(record, signal) {
+  const response = await request(recordUrl(record, 'preview'), { signal });
+  const source = await response.blob();
+  if (!source.size) throw new Error('服务器没有返回图片数据。');
+  if (source.type.split(';')[0] === 'image/png') return source.slice(0, source.size, 'image/png');
+  const url = URL.createObjectURL(source);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    signal.throwIfAborted();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    canvas.getContext('2d').drawImage(image, 0, 0);
+    return await new Promise((resolve, reject) => canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('无法转换这张图片。'));
+    }, 'image/png'));
+  } finally {
+    URL.revokeObjectURL(url);
   }
 }

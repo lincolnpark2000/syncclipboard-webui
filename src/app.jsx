@@ -9,7 +9,7 @@ import { useHistory } from './history.js';
 import {
   Composer, dayLabel, Detail, displaySize, kinds, RecordCard, RecordOptions, recordDate, ShareAttachment,
 } from './records.jsx';
-import { Brand, Empty, IconButton, Login, Notice } from './ui.jsx';
+import { Brand, Dialog, Empty, IconButton, Login, Notice } from './ui.jsx';
 
 const views = {
   history: { label: '剪贴板历史', short: '历史', icon: ClockCounterClockwise },
@@ -280,6 +280,7 @@ function Workspace({ session, config, onSignOut }) {
   const [compose, setCompose] = useState(false);
   const [pending, setPending] = useState(new Set());
   const [toast, setToast] = useState(null);
+  const [shareLink, setShareLink] = useState(null);
   const [browserOnline, setBrowserOnline] = useState(navigator.onLine);
   const [serverOnline, setServerOnline] = useState(true);
   const debounceSearch = useDebounce(search.trim());
@@ -398,25 +399,34 @@ function Workspace({ session, config, onSignOut }) {
     donePublishing();
   }
 
-  function copyLink(record) {
-    const url = new URL(recordUrl(record, 'download'), window.location.origin).href;
-    writeClipboardText(url).then(() => notify('下载链接已复制，打开时需要登录 WebUI'))
-      .catch((error) => notify(error.message || '链接复制失败', true));
+  async function copyLink(record) {
+    const link = api(recordUrl(record, 'share'), { method: 'POST' })
+      .then(({ url }) => new URL(url, window.location.origin).href);
+    try {
+      if (navigator.clipboard?.write && window.ClipboardItem) {
+        const text = link.then((url) => new Blob([url], { type: 'text/plain' }));
+        text.catch(() => {});
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]);
+      } else {
+        await writeClipboardText(await link);
+      }
+      notify('免登录下载链接已复制，7 天内有效');
+    } catch {
+      try {
+        setShareLink({ url: await link, error: '' });
+      } catch (error) {
+        notify(error.message || '下载链接生成失败', true);
+      }
+    }
   }
 
-  function onCopy(record) {
-    if (record.type === 'Text') {
-      copyText(record).then(() => notify('文本已复制')).catch((error) => {
-        notify(error.name === 'NotAllowedError' ? '浏览器未授权复制，可在详情中手动复制。' : (error.message || '复制失败'), true);
-      });
-    } else if (record.type === 'Image') {
-      if (navigator.clipboard?.write && window.ClipboardItem) {
-        copyImage(record).then(() => notify('图片已复制')).catch(() => openRecord(record, 'copy-image'));
-      } else {
-        openRecord(record, 'copy-image');
-      }
-    } else {
-      copyLink(record);
+  async function onCopy(record, report = notify) {
+    if (record.type !== 'Text' && record.type !== 'Image') return copyLink(record);
+    try {
+      await (record.type === 'Image' ? copyImage(record) : copyText(record));
+      report(record.type === 'Image' ? '图片已复制，可直接粘贴' : '文本已复制');
+    } catch (error) {
+      report(error.name === 'NotAllowedError' ? '浏览器未授权复制文本。' : (error.message || '复制失败'), true);
     }
   }
 
@@ -441,8 +451,26 @@ function Workspace({ session, config, onSignOut }) {
     {detail?.action === 'share' && <ShareAttachment key={recordKey(detail.record)} record={detail.record} onClose={() => setDetail(null)} />}
     {detail && !['options', 'share'].includes(detail.action) && <Detail key={recordKey(detail.record) + '/' + detail.action}
       record={detail.record} initialAction={detail.action} capabilities={session.capabilities} onClose={() => setDetail(null)}
-      onUpdate={update} onCopy={onCopy} onPublish={onPublish} />}
+      onUpdate={update} onCopy={onCopy} onCopyLink={copyLink} onPublish={onPublish} />}
     {compose && <Composer uploadMB={config.uploadMB} onClose={() => setCompose(false)} onDone={donePublishing} />}
+    {shareLink && <Dialog title="免登录下载链接" onClose={() => setShareLink(null)} panelClass="record-menu">
+      <div className="record-menu-content edit-form">
+        <p className="muted">持有链接的人可在 7 天内下载附件。</p>
+        <input aria-label="下载链接" value={shareLink.url} readOnly onFocus={(event) => event.target.select()} />
+        {shareLink.error && <Notice>{shareLink.error}</Notice>}
+        <div className="button-row">
+          <button className="button primary" onClick={async () => {
+            try {
+              await writeClipboardText(shareLink.url);
+              setShareLink(null);
+              notify('免登录下载链接已复制，7 天内有效');
+            } catch {
+              setShareLink((current) => current && { ...current, error: '请选中上方链接并手动复制。' });
+            }
+          }}>复制链接</button>
+        </div>
+      </div>
+    </Dialog>}
     {toast && <div className={'toast' + (toast.danger ? ' toast-danger' : '')} role="status">
       {toast.danger ? <X size={20} /> : <CheckCircle size={20} weight="fill" />}{toast.text}
     </div>}
