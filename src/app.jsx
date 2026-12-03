@@ -597,6 +597,7 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
     {filterPosition && <Filters type={type} position={filterPosition}
       onChange={changeFilter} onClose={() => setFilterPosition(null)} />}
     {detail?.action === 'options' && <RecordOptions key={recordKey(detail.record)} record={detail.record}
+      showTitle={cardLayout !== 'waterfall' || detail.record.type === 'Text'}
       capabilities={session.capabilities} onClose={() => setDetail(null)} onOpen={openRecord}
       onUpdate={update} onCopy={onCopy} onCopyLink={copyLink} />}
     {detail?.action === 'share' && <ShareAttachment key={recordKey(detail.record)} record={detail.record} onClose={() => setDetail(null)} />}

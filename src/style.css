@@ -539,15 +539,6 @@ h3 { font-size: 15px; }
   pointer-events: none;
   transition: opacity .14s ease;
 }
-.waterfall-filename {
-  margin: 0;
-  padding: 5px 6px 2px;
-  font-size: 12px;
-  line-height: 1.35;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .record-grid-waterfall .waterfall-actions {
   display: flex;
   justify-content: stretch;

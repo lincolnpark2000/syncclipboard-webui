@@ -212,10 +212,7 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
         {detailed && preview && <p className="record-expanded-text">{preview}</p>}
       </div>
     </button>
-    {waterfall ? <div className="waterfall-controls">
-      {waterfallFile && <h3 className="waterfall-filename" title={title}>{title}</h3>}
-      {actions}
-    </div> : actions}
+    {waterfall ? <div className="waterfall-controls">{actions}</div> : actions}
   </article>;
 }
 
@@ -226,7 +223,7 @@ function ActionButton({ icon: Icon, label, active, danger, onClick, disabled }) 
   </button>;
 }
 
-export function RecordOptions({ record, capabilities, onClose, onOpen, onUpdate, onCopy, onCopyLink }) {
+export function RecordOptions({ record, showTitle = true, capabilities, onClose, onOpen, onUpdate, onCopy, onCopyLink }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const attachment = record.type !== 'Text' && record.hasData;
@@ -248,7 +245,7 @@ export function RecordOptions({ record, capabilities, onClose, onOpen, onUpdate,
 
   return <Dialog title="记录操作" onClose={onClose} busy={busy} panelClass="record-menu">
     <div className="record-menu-content">
-      <p className="record-menu-title">{recordTitle(record)}</p>
+      {showTitle && <p className="record-menu-title">{recordTitle(record)}</p>}
       {error && <Notice>{error}</Notice>}
       <div className="record-menu-grid">
         <ActionButton icon={ArrowSquareOut} label="查看详情" disabled={busy} onClick={() => onOpen(record)} />
