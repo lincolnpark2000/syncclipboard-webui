@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowClockwise, ArrowDown, CaretDown, CheckCircle, ClockCounterClockwise, CloudCheck,
-  CloudSlash, Database, DeviceMobile, GearSix, Globe, MagnifyingGlass, Monitor, Moon, Palette, Plus,
+  ArrowClockwise, ArrowDown, CaretDown, Cards, CheckCircle, ClockCounterClockwise, CloudCheck,
+  CloudSlash, Database, DeviceMobile, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon, Palette, Plus,
   SignOut, SlidersHorizontal, Star, Sun, Tag, X,
 } from '@phosphor-icons/react';
 import { api, copyImage, copyText, json, recordKey, recordUrl, writeClipboardText } from './api.js';
@@ -149,7 +149,7 @@ function HistoryTail({ history }) {
   </div>;
 }
 
-function Timeline({ history, view, sort, search, type, tag, onOpen, onCopy, busy }) {
+function Timeline({ history, view, sort, search, type, tag, onOpen, onCopy, busy, detailed }) {
   const { records, more, busy: loading, error, page } = history;
   if (loading && page === 0) {
     return <div role="status" className="timeline-loading">
@@ -175,8 +175,8 @@ function Timeline({ history, view, sort, search, type, tag, onOpen, onCopy, busy
   return <div className="timeline">
     {groups.map(({ label, date, records: items }) => <section key={label ?? date?.toDateString() ?? 'unknown'} className="day">
       <header className="day-heading"><h2>{label ?? dayLabel(date)}</h2></header>
-      <div className="record-grid">
-        {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onCopy }}
+      <div className={'record-grid' + (detailed ? ' record-grid-detailed' : '')}>
+        {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onCopy, detailed }}
           busy={busy?.has(recordKey(record))} />)}
       </div>
     </section>)}
@@ -191,7 +191,13 @@ const themeOptions = [
   { value: 'dark', label: '深色', icon: Moon },
 ];
 
-function Settings({ session, stats, config, online, onSignOut, install, installed }) {
+const layoutOptions = [
+  { value: 'compact', label: '紧凑', icon: ListDashes },
+  { value: 'detailed', label: '详细', icon: Cards },
+];
+const layoutStorageKey = 'syncclip.record-layout';
+
+function Settings({ session, stats, config, online, onSignOut, install, installed, recordLayout, onRecordLayout }) {
   const [appearance, setAppearance] = useState(() => document.documentElement.dataset.appearance ?? 'system');
   const number = (value) => value == null ? '—' : value.toLocaleString('zh-CN');
   return <div className="settings-grid">
@@ -204,6 +210,18 @@ function Settings({ session, stats, config, online, onSignOut, install, installe
             window.dispatchEvent(new CustomEvent('syncclip:appearance', { detail: value }));
           }}><Icon size={17} />{label}</button>)}
       </div>
+    </section>
+    <section className="settings-card">
+      <div className="settings-heading">
+        <span className="setting-icon kind-blue"><Cards size={20} weight="duotone" /></span><h2>首页记录</h2>
+      </div>
+      <div className="segmented theme-options layout-options" role="group" aria-label="首页记录布局">
+        {layoutOptions.map(({ value, label, icon: Icon }) => <button type="button" key={value}
+          className={recordLayout === value ? 'selected' : ''} aria-pressed={recordLayout === value}
+          onClick={() => onRecordLayout(value)}><Icon size={17} />{label}</button>)}
+      </div>
+      <p className="muted layout-description">{recordLayout === 'detailed'
+        ? '大图、更多文字和附件预览入口。' : '缩略图和单行摘要，一屏浏览更多记录。'}</p>
     </section>
     <section className="settings-card settings-connection">
       <div className="settings-heading"><span className="setting-icon kind-violet"><Globe size={20} weight="duotone" /></span><h2>服务器连接</h2></div>
@@ -271,6 +289,12 @@ function useDebounce(input) {
 
 function Workspace({ session, config, onSignOut }) {
   const [view, setView] = useState('history');
+  const [recordLayout, setRecordLayout] = useState(() => {
+    try {
+      if (localStorage.getItem(layoutStorageKey) === 'detailed') return 'detailed';
+    } catch { /* Storage can be disabled by the browser. */ }
+    return 'compact';
+  });
   const [type, setType] = useState('');
   const [search, setSearch] = useState('');
   const [tag, setTag] = useState('');
@@ -335,6 +359,11 @@ function Workspace({ session, config, onSignOut }) {
 
   function openRecord(record, action = 'detail') {
     setDetail({ record, action });
+  }
+
+  function chooseRecordLayout(value) {
+    setRecordLayout(value);
+    try { localStorage.setItem(layoutStorageKey, value); } catch { /* The current tab still applies the layout. */ }
   }
 
   const selectView = useCallback((item) => {
@@ -436,12 +465,13 @@ function Workspace({ session, config, onSignOut }) {
       <Topbar {...{ view, online }} onCompose={() => setCompose(true)} onRefresh={history.refresh} busy={history.busy} />
       <main className="main-content" id="content">
         {!browserOnline && <Notice>网络已断开。重新联网后可刷新记录。</Notice>}
-        {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut }} {...install} /> : <>
+        {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut, recordLayout }} {...install}
+          onRecordLayout={chooseRecordLayout} /> : <>
           {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
           <Filters key={view} {...{ type, sort, tag }} tagsEnabled={session.capabilities.tags}
             onType={setType} onSort={setSort} onTag={setTag} />
           {enabled && <Timeline {...{ history, view, sort, type, tag, onCopy }} search={activeSearch}
-            busy={pending} onOpen={openRecord} />}
+            busy={pending} onOpen={openRecord} detailed={view === 'history' && recordLayout === 'detailed'} />}
         </>}
       </main>
     </div>

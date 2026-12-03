@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowClockwise, ArrowDown, DownloadSimple, ArrowSquareOut, ClipboardText, Clock, Copy, DotsThree, File as FileIcon,
+  ArrowClockwise, DownloadSimple, ArrowSquareOut, ClipboardText, Clock, Copy, DotsThree, Eye, File as FileIcon,
   FileArchive, FileCode, FilePdf, FileText, Image, LinkSimple, PaperPlaneTilt, PencilSimple,
   PushPin, ShareNetwork, Star, Tag, TextT, Trash, UploadSimple,
 } from '@phosphor-icons/react';
 import { api, json, recordText, recordUrl, request } from './api.js';
+import { AttachmentPreview, attachmentFormat } from './attachment-preview.jsx';
 import { Dialog, IconButton, Notice } from './ui.jsx';
 
 export const kinds = {
@@ -55,11 +56,11 @@ function groupFiles(record) {
   return record.text.split(/\r\n|\r|\n/).filter(Boolean);
 }
 
-function textPreview(record) {
+function textPreview(record, detailed) {
   const text = record.text.trim();
   const firstLine = text.split(/\r?\n/, 1)[0];
-  if (record.title || /^https?:\/\/\S+$/i.test(text)) return text.slice(0, 380);
-  return text.slice(firstLine.length).trimStart().slice(0, 380);
+  const whole = record.title || /^https?:\/\/\S+$/i.test(text) || (detailed && firstLine.length > 120);
+  return (whole ? text : text.slice(firstLine.length).trimStart()).slice(0, detailed ? 2200 : 380);
 }
 
 function Thumbnail({ record, compact = false }) {
@@ -83,7 +84,6 @@ function FilePreview({ record }) {
       <span>{[record.type === 'Group' ? groupFiles(record).length + ' 个条目' : null,
         displaySize(record.size)].filter(Boolean).join(' · ') || '大小未知'}</span>
     </div>
-    {record.hasData && <ArrowDown size={18} className="file-arrow" />}
   </div>;
 }
 
@@ -93,28 +93,32 @@ function copyLabel(record) {
   return record.type === 'Image' ? '复制图片' : '复制分享链接';
 }
 
-export function RecordCard({ record, sort, onOpen, onCopy, busy }) {
+export function RecordCard({ record, sort, onOpen, onCopy, busy, detailed }) {
   const { label, icon: KindIcon, color } = kinds[record.type];
   const timestamp = recordDate(record, sort);
-  const preview = record.type === 'Text' ? textPreview(record) : '';
+  const preview = record.type === 'Text' ? textPreview(record, detailed) : '';
   const size = record.type === 'Text' ? '' : displaySize(record.size);
   const labelForCopy = copyLabel(record);
+  const hasImage = record.type === 'Image' && record.hasData;
+  const format = detailed && attachmentFormat(record);
+  const visibleTags = record.tags.slice(0, detailed ? 3 : 1);
   return <article className={'record-card kind-' + color}>
     <button className="record-open" type="button" onClick={() => onOpen(record)} aria-label={'打开 ' + recordTitle(record)}>
       <span className="record-visual" aria-hidden="true">
-        {record.type === 'Image' && record.hasData
+        {hasImage && !detailed
           ? <Thumbnail record={record} compact />
           : <KindIcon size={22} weight="duotone" />}
       </span>
       <div className="record-copy">
         <h3>{recordTitle(record)}</h3>
-        {preview && <p>{preview}</p>}
+        {!detailed && preview && <p>{preview}</p>}
         <div className="record-meta">
           {record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
           {record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
           {timestamp && <time dateTime={timestamp.toISOString()}>{timeFormatter.format(timestamp)}</time>}
           {record.type !== 'Text' && <span>{[label, size].filter(Boolean).join(' · ')}</span>}
-          {record.tags.length > 0 && <span className="record-tag"><Tag size={12} />{record.tags[0]}{record.tags.length > 1 && ' +' + (record.tags.length - 1)}</span>}
+          {visibleTags.length > 0 && <span className="record-tag"><Tag size={12} />{visibleTags.join(' · ')}
+            {record.tags.length > visibleTags.length && ' +' + (record.tags.length - visibleTags.length)}</span>}
         </div>
       </div>
     </button>
@@ -124,6 +128,19 @@ export function RecordCard({ record, sort, onOpen, onCopy, busy }) {
       <IconButton icon={DotsThree} size={23} label="更多操作" aria-haspopup="dialog"
         onClick={() => onOpen(record, 'options')} disabled={busy} />
     </div>
+    {detailed && hasImage && <button className="record-picture" type="button"
+      aria-label={'查看大图 ' + recordTitle(record)} onClick={() => onOpen(record)}>
+      {record.size > 12 * 1024 ** 2 ? <span className="image-missing"><Image size={24} />查看原图</span> : <Thumbnail record={record} />}
+    </button>}
+    {detailed && preview && <p className="record-expanded-text">{preview}</p>}
+    {detailed && record.type === 'Text' && (record.hasData || preview.length > 180 || preview.split('\n').length > 9) &&
+      <button className="record-preview-link" type="button" onClick={() => onOpen(record)}>查看全文</button>}
+    {format?.kind === 'pdf' && <a className="record-preview-link" href={recordUrl(record, 'inline')} target="_blank" rel="noopener">
+      <ArrowSquareOut size={16} />预览 PDF
+    </a>}
+    {format && format.kind !== 'pdf' && <button className="record-preview-link" type="button" onClick={() => onOpen(record, 'preview')}>
+      <Eye size={16} />{format.kind === 'video' || format.kind === 'audio' ? '在线播放' : '在线预览'}
+    </button>}
   </article>;
 }
 
@@ -263,7 +280,7 @@ export function Detail({ record, capabilities, initialAction, onClose, onUpdate,
   const [tags, setTags] = useState(record.tags.join('，'));
   const kind = kinds[record.type];
   const time = recordDate(record);
-  const showPreview = initialAction === 'detail';
+  const showPreview = initialAction === 'detail' || initialAction === 'preview';
   const heading = {
     edit: '编辑记录', publish: '同步到设备', delete: '删除记录',
   }[initialAction] ?? '记录详情';
@@ -311,6 +328,7 @@ export function Detail({ record, capabilities, initialAction, onClose, onUpdate,
       </>}
       {showPreview && record.type === 'Image' && !record.deleted && <div className="detail-image"><Thumbnail record={record} /></div>}
       {showPreview && !['Text', 'Image'].includes(record.type) && <FilePreview record={record} />}
+      {showPreview && <AttachmentPreview record={record} startOpen={initialAction === 'preview'} />}
       {showPreview && record.type === 'Group' && <ul className="group-files" aria-label="文件组内容">
         {groupFiles(record).map((name, index) => <li key={index}><FileIcon size={16} />{name}</li>)}
       </ul>}

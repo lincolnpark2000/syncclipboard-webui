@@ -6,6 +6,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { EncryptedStore } from './sessions.mjs';
+import { filePreviewFormat, nativePreviewMime } from './preview-formats.mjs';
 import { ApiError, loginServer, normalizeServer, recordRef, serverAllowlist, SyncClipboard } from './syncclipboard.mjs';
 
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -229,6 +230,51 @@ async function sendAttachment(res, upstream, action, { head = false, fallbackNam
   res.end();
 }
 
+function attachmentFilename(disposition) {
+  const utf8 = /filename\*=utf-8''([^;]+)/i.exec(disposition)?.[1];
+  if (utf8) {
+    try { return decodeURIComponent(utf8.trim()); } catch { /* Use the plain filename. */ }
+  }
+  const plain = /filename=(?:"([^"]+)"|([^;]+))/i.exec(disposition);
+  return plain?.[1] ?? plain?.[2]?.trim();
+}
+
+async function sendFilePreview(req, res, client, ref) {
+  if (ref.type !== 'File') throw new ApiError(415, '此记录没有可在线预览的文件。');
+  const range = req.headers.range;
+  if (range && (!/^bytes=\d{0,15}-\d{0,15}$/.test(range) || range === 'bytes=-')) {
+    throw new ApiError(416, '字节范围无效。');
+  }
+  const upstream = await client.attachment(ref, false, { media: true, range });
+  const contentRange = upstream.headers.get('content-range');
+  if (upstream.status === 416) {
+    await upstream.body?.cancel();
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+    return res.writeHead(416).end();
+  }
+  if (!upstream.body || upstream.status === 204) throw new ApiError(404, '附件已不存在。');
+  let mime;
+  try {
+    const upstreamMime = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    mime = nativePreviewMime(upstreamMime);
+    if (!upstreamMime || upstreamMime === 'application/octet-stream') {
+      const filename = attachmentFilename(upstream.headers.get('content-disposition') ?? '')
+        ?? (await client.detail(ref)).text;
+      mime = filePreviewFormat(filename)?.mime;
+    }
+    if (!mime) throw new ApiError(415, '浏览器无法预览此文件，请下载查看。');
+  } catch (error) {
+    await upstream.body.cancel();
+    throw error;
+  }
+  const length = upstream.headers.get('content-length');
+  if (length && !upstream.headers.has('content-encoding')) res.setHeader('Content-Length', length);
+  if (upstream.status === 206 && contentRange) res.setHeader('Content-Range', contentRange);
+  if (upstream.status === 206 || upstream.headers.get('accept-ranges') === 'bytes') res.setHeader('Accept-Ranges', 'bytes');
+  res.writeHead(upstream.status, { 'Content-Type': mime, 'Content-Disposition': 'inline' });
+  await pipeline(Readable.fromWeb(upstream.body), res);
+}
+
 async function createShare(res, client, session, ref) {
   if (ref.type === 'Text') throw new ApiError(400, '此记录没有可分享的附件。');
   const record = await client.detail(ref);
@@ -298,7 +344,7 @@ async function api(req, res, url, signal) {
     await client.upload(name, req, length, { Type: type, Text: name, Size: length });
     return json(res, { ok: true });
   }
-  const match = /^\/api\/history\/(Text|Image|File|Group)\/([a-fA-F0-9]{64})(?:\/(download|data|preview|publish|share))?$/.exec(path);
+  const match = /^\/api\/history\/(Text|Image|File|Group)\/([a-fA-F0-9]{64})(?:\/(download|data|preview|inline|publish|share))?$/.exec(path);
   if (match) {
     const [, type, hash, action] = match;
     const ref = recordRef(type, hash);
@@ -312,6 +358,7 @@ async function api(req, res, url, signal) {
       await client.publishRecord(ref);
       return json(res, { ok: true });
     }
+    if (action === 'inline' && method === 'GET') return sendFilePreview(req, res, client, ref);
     if (['download', 'data', 'preview'].includes(action) && method === 'GET') {
       return sendAttachment(res, await client.attachment(ref, action === 'preview'), action);
     }
@@ -344,7 +391,7 @@ const server = createServer({ requestTimeout: 600_000 }, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   const controller = new AbortController();
   res.on('close', () => controller.abort());
   let url;

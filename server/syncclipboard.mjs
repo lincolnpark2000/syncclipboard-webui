@@ -90,8 +90,8 @@ export class SyncClipboard {
     this.signal = signal;
   }
 
-  async request(path, { method = 'GET', headers, body, upload = false, missing = false } = {}) {
-    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(upload ? 600_000 : 30_000)]);
+  async request(path, { method = 'GET', headers, body, upload = false, missing = false, media = false } = {}) {
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(upload || media ? 600_000 : 30_000)]);
     let response;
     try {
       response = await fetch(this.url + path, {
@@ -106,7 +106,8 @@ export class SyncClipboard {
       if (error.cause instanceof ApiError) throw error.cause;
       throw new ApiError(502, signal.aborted ? '连接超时或已中断。' : '无法连接 SyncClipboard，请检查地址、容器网络和证书。');
     }
-    if (response.ok || (missing && [404, 405, 501].includes(response.status))) return response;
+    if (response.ok || (missing && [404, 405, 501].includes(response.status))
+      || (media && response.status === 416)) return response;
     await response.body?.cancel();
     const messages = {
       400: 'SyncClipboard 拒绝了这个请求，请检查输入或服务端版本。',
@@ -223,8 +224,9 @@ export class SyncClipboard {
     return this.detail(ref);
   }
 
-  async attachment(ref, inline) {
-    const response = await this.request('/api/history/' + ref.type + '-' + ref.hash + '/data');
+  async attachment(ref, inline, { media = false, range } = {}) {
+    const headers = range ? { Range: range } : media ? { 'Accept-Encoding': 'identity' } : undefined;
+    const response = await this.request('/api/history/' + ref.type + '-' + ref.hash + '/data', { media, headers });
     const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
     if (inline && (ref.type !== 'Image' || !images.has(mime))) {
       await response.body?.cancel();
