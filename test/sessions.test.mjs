@@ -70,6 +70,8 @@ test('a kept session survives restart, renews, and can be revoked permanently', 
     assert.match(header, /HttpOnly; SameSite=Strict; Max-Age=2592000/);
     const cookie = header.split(';', 1)[0];
     const id = cookie.split('=')[1];
+    assert.match(account.thumbnailScope, /^[a-f0-9]{64}$/);
+    assert.notEqual(account.thumbnailScope, id);
     const encrypted = await readFile(join(directory, 'sessions.enc'));
     assert(!encrypted.includes(authorization));
     assert(!encrypted.includes(password));
@@ -79,7 +81,7 @@ test('a kept session survives restart, renews, and can be revoked permanently', 
     store.save(id, { ...store.get(id), expires: Date.now() + 60_000 });
     const second = await start();
     const restored = await fetch(second.url + '/api/session', { headers: { Cookie: cookie } });
-    assert.equal((await restored.json()).session.server, server);
+    assert.deepEqual((await restored.json()).session, account);
     assert.equal(restored.headers.get('set-cookie').split(';', 1)[0], cookie);
     assert.match(restored.headers.get('set-cookie'), /Max-Age=2592000/);
     const history = await fetch(second.url + '/api/history', { headers: { Cookie: cookie } });
@@ -97,6 +99,7 @@ test('a kept session survives restart, renews, and can be revoked permanently', 
     assert.equal((await absent.json()).session, null);
     const temporary = await login(third, false);
     assert.equal(temporary.status, 200);
+    assert.notEqual((await temporary.json()).session.thumbnailScope, account.thumbnailScope);
     const temporaryHeader = temporary.headers.get('set-cookie');
     assert.doesNotMatch(temporaryHeader, /Max-Age=/);
     const browserCookie = temporaryHeader.split(';', 1)[0];

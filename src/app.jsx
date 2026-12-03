@@ -11,6 +11,7 @@ import {
 } from './records.jsx';
 import { Brand, Dialog, Empty, IconButton, Login, Notice } from './ui.jsx';
 import { createThumbnailQueue } from './thumbnails.jsx';
+import { createThumbnailCache } from './thumbnail-cache.js';
 
 const views = {
   history: { label: '剪贴板历史', short: '历史', icon: ClipboardText },
@@ -285,9 +286,9 @@ function useDebounce(input) {
   return value;
 }
 
-function Workspace({ session, config, onSignOut }) {
+function Workspace({ session, config, onSignOut, thumbnailCache }) {
   const [view, setView] = useState('history');
-  const [thumbnailQueue] = useState(createThumbnailQueue);
+  const thumbnailQueue = useMemo(() => createThumbnailQueue(thumbnailCache), [thumbnailCache]);
   const [recordLayout, setRecordLayout] = useState(() => {
     try {
       const saved = localStorage.getItem(layoutStorageKey);
@@ -556,6 +557,8 @@ export function App() {
   const [config, setConfig] = useState(null);
   const [issue, setIssue] = useState('');
   const [expired, setExpired] = useState(false);
+  const thumbnailScope = session?.thumbnailScope;
+  const thumbnailCache = useMemo(() => thumbnailScope ? createThumbnailCache(thumbnailScope) : null, [thumbnailScope]);
 
   function load() {
     setIssue('');
@@ -564,16 +567,22 @@ export function App() {
       .catch((error) => setIssue(error.message));
   }
 
+  useEffect(load, []);
+
   useEffect(() => {
-    load();
-    const logout = () => { setSession(null); setExpired(true); };
+    const logout = () => {
+      thumbnailCache?.clear();
+      setSession(null);
+      setExpired(true);
+    };
     window.addEventListener('clipboard:session-expired', logout);
     return () => window.removeEventListener('clipboard:session-expired', logout);
-  }, []);
+  }, [thumbnailCache]);
 
   async function signOut() {
     try {
       await api('/api/session', { method: 'DELETE' });
+      thumbnailCache?.clear();
       setSession(null);
       setExpired(false);
     } catch (error) {
@@ -585,5 +594,5 @@ export function App() {
     action={<button className="button neutral" onClick={load}>重试</button>}>{issue}</Empty></main>;
   if (!config) return <div className="login-shell" role="status"><ArrowClockwise size={24} className="spin" /><span className="sr-only">正在连接</span></div>;
   if (!session) return <Login config={config} sessionEnded={expired} onSignIn={(connected) => { setSession(connected); setExpired(false); }} />;
-  return <Workspace session={session} config={config} onSignOut={signOut} />;
+  return <Workspace {...{ session, config, thumbnailCache }} onSignOut={signOut} />;
 }

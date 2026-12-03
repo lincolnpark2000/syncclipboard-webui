@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadThumbnail } from './thumbnail-data.js';
 
-export function createThumbnailQueue() {
+export function createThumbnailQueue(persistentCache) {
   const entries = new Map();
   const waiting = new Set();
   const cache = new Map();
@@ -36,6 +36,25 @@ export function createThumbnailQueue() {
     wake();
   }
 
+  function showThumbnail(entry, result) {
+    if (cache.size >= 96) cache.delete(cache.keys().next().value);
+    cache.set(entry.key, result);
+    entry.show(result);
+  }
+
+  async function checkCache(entry) {
+    const result = await persistentCache.get(entry.key);
+    entry.cacheStatus = 'checked';
+    if (entries.get(entry.element) !== entry) return;
+    if (result) {
+      entry.done = true;
+      showThumbnail(entry, result);
+    } else if (entry.visible) {
+      waiting.add(entry);
+      wake();
+    }
+  }
+
   async function run(entry, slow) {
     const controller = new AbortController();
     const start = performance.now();
@@ -46,9 +65,8 @@ export function createThumbnailQueue() {
     try {
       const result = await entry.load(controller.signal, slow);
       if (!controller.signal.aborted && result) {
-        if (cache.size >= 96) cache.delete(cache.keys().next().value);
-        cache.set(entry.key, result);
-        entry.show(result);
+        showThumbnail(entry, result);
+        persistentCache?.put(entry.key, result);
       }
     } catch {
       // The file icon remains visible when transfer or decoding is unavailable.
@@ -68,7 +86,12 @@ export function createThumbnailQueue() {
     if (entry.done) return;
     if (visible) {
       entry.visibleSince = performance.now();
-      if (!entry.task) waiting.add(entry);
+      if (entry.cacheStatus === 'unchecked') {
+        entry.cacheStatus = 'checking';
+        checkCache(entry);
+      } else if (entry.cacheStatus === 'checked' && !entry.task) {
+        waiting.add(entry);
+      }
     } else {
       waiting.delete(entry);
       entry.task?.abort();
@@ -97,7 +120,8 @@ export function createThumbnailQueue() {
         return () => {};
       }
       begin();
-      const entry = { element, key, load, show, visible: false, done: false, task: null };
+      const entry = { element, key, load, show, visible: false, done: false, task: null,
+        cacheStatus: persistentCache ? 'unchecked' : 'checked' };
       entries.set(element, entry);
       if (observer) observer.observe(element);
       else { setVisible(entry, true); wake(); }

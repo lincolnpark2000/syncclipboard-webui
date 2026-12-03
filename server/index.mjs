@@ -1,6 +1,6 @@
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { extname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -106,8 +106,10 @@ function setCookie(req, res, id, maxAge) {
   ].filter(Boolean).join('; '));
 }
 
-function publicSession(session) {
-  return { server: session.server, username: session.username, capabilities: session.capabilities };
+function publicSession(session, id) {
+  // The browser can partition previews without receiving the HttpOnly cookie value.
+  const thumbnailScope = createHash('sha256').update('thumbnail-cache:' + id).digest('hex');
+  return { server: session.server, username: session.username, capabilities: session.capabilities, thumbnailScope };
 }
 
 function checkLoginBudget(req) {
@@ -153,7 +155,7 @@ async function signIn(req, res, signal) {
     expires: Date.now() + (keep ? rememberLifetime : day) };
   sessions.save(id, session, sessionId(req));
   setCookie(req, res, id, keep ? rememberLifetime / 1000 : null);
-  return json(res, { session: publicSession(session) });
+  return json(res, { session: publicSession(session, id) });
 }
 
 function queryInput(query, capabilities) {
@@ -318,7 +320,7 @@ async function api(req, res, url, signal) {
     if (method === 'POST') return signIn(req, res, signal);
     if (method === 'GET') {
       const session = activeSession(req, res);
-      return json(res, { session: session ? publicSession(session) : null });
+      return json(res, { session: session ? publicSession(session, sessionId(req)) : null });
     }
     if (method === 'DELETE') {
       sessions.delete(sessionId(req));
