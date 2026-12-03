@@ -33,7 +33,12 @@ function readDirectory(bytes, count) {
     const next = cursor + 46 + nameSize + view.getUint16(cursor + 30, true) + view.getUint16(cursor + 32, true);
     if (!nameSize || next > bytes.length) throw new Error('压缩包目录不完整。');
     const path = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameSize));
-    entries.push({ path, directory: /[\\/]$/.test(path) });
+    entries.push({
+      path, directory: /[\\/]$/.test(path),
+      flags: view.getUint16(cursor + 8, true), method: view.getUint16(cursor + 10, true),
+      packedSize: view.getUint32(cursor + 20, true), size: view.getUint32(cursor + 24, true),
+      disk: view.getUint16(cursor + 34, true), offset: view.getUint32(cursor + 42, true),
+    });
     cursor = next;
   }
   return entries;
@@ -41,25 +46,74 @@ function readDirectory(bytes, count) {
 
 async function readBytes(response, limit) {
   const { chunks, truncated } = await readLimited(response, limit);
-  if (truncated) throw new Error('压缩包目录超过了在线读取范围。');
+  if (truncated) throw new Error('压缩包数据超过了在线读取范围。');
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
-async function readWhole(response, size) {
+async function readWhole(response, size, limit) {
   const length = response.headers.get('content-length');
-  if ((length === null ? size : Number(length)) > wholeLimit) {
+  if ((length === null ? size : Number(length)) > limit) {
     await response.body?.cancel();
     throw new Error('服务器需要整包传输，超过 24 MB 的文件组请下载查看完整目录。');
   }
-  const bytes = await readBytes(response, wholeLimit);
-  const directory = findDirectory(bytes, 0);
-  return readDirectory(bytes.subarray(directory.offset, directory.offset + directory.size), directory.count);
+  return readBytes(response, limit);
 }
 
-export async function loadGroupContents(record, signal) {
+async function expand(bytes, entry, signal) {
+  if (entry.method === 0) return bytes;
+  const { Inflate } = await import('fflate');
+  signal.throwIfAborted();
+  const output = new Uint8Array(entry.size);
+  let written = 0;
+  const inflate = new Inflate((chunk) => {
+    if (written + chunk.length > output.length) throw new Error('压缩包内的文件大小与目录不符。');
+    output.set(chunk, written);
+    written += chunk.length;
+  });
+  for (let offset = 0; offset < bytes.length; offset += 4096) {
+    const end = Math.min(bytes.length, offset + 4096);
+    inflate.push(bytes.subarray(offset, end), end === bytes.length);
+  }
+  if (written !== entry.size) throw new Error('压缩包内的文件数据不完整。');
+  return output;
+}
+
+function openArchive(entries, directoryOffset, read) {
+  return {
+    entries,
+    async readEntry(entry, limit, signal) {
+      if (entry.directory || entry.disk || (entry.flags & 1) || ![0, 8].includes(entry.method)) {
+        throw new Error('此条目的压缩方式无法在线预览，请下载文件组查看。');
+      }
+      const maxPackedSize = limit + 64 * 1024;
+      if (entry.size > limit || entry.packedSize > maxPackedSize) {
+        throw new Error('组内文件超过 ' + (limit < 1024 ** 2 ? limit / 1024 + ' KB' : limit / 1024 ** 2 + ' MB') + '，请下载文件组查看。');
+      }
+      const invalid = '压缩包内的文件数据不完整。';
+      if (entry.offset + 30 > directoryOffset || (entry.method === 0 && entry.size !== entry.packedSize)) throw new Error(invalid);
+      const header = await read(entry.offset, 30, signal);
+      const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
+      if (view.getUint32(0, true) !== 0x04034b50) throw new Error(invalid);
+      const start = entry.offset + 30 + view.getUint16(26, true) + view.getUint16(28, true);
+      if (start + entry.packedSize > directoryOffset) throw new Error(invalid);
+      const packed = entry.packedSize ? await read(start, entry.packedSize, signal) : new Uint8Array();
+      return expand(packed, entry, signal);
+    },
+  };
+}
+
+function archiveFromWhole(bytes) {
+  const { size, offset, count } = findDirectory(bytes, 0);
+  return openArchive(readDirectory(bytes.subarray(offset, offset + size), count), offset, (from, length, signal) => {
+    signal.throwIfAborted();
+    return bytes.subarray(from, from + length);
+  });
+}
+
+export async function loadGroupArchive(record, signal, fallbackLimit = wholeLimit) {
   const url = recordUrl(record, 'data');
   const tail = await request(url, { signal, headers: { Range: 'bytes=-' + tailLimit } });
-  if (tail.status !== 206) return readWhole(tail, record.size);
+  if (tail.status !== 206) return archiveFromWhole(await readWhole(tail, record.size, fallbackLimit));
   const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(tail.headers.get('content-range') || '');
   if (!range || Number(range[2]) !== Number(range[3]) - 1) {
     await tail.body?.cancel();
@@ -67,16 +121,29 @@ export async function loadGroupContents(record, signal) {
   }
   const start = Number(range[1]);
   const bytes = await readBytes(tail, tailLimit);
-  if (bytes.length !== Number(range[3]) - start) throw new Error('压缩包目录不完整。');
+  const total = Number(range[3]);
+  if (!Number.isSafeInteger(total) || !bytes.length || bytes.length !== total - start) throw new Error('压缩包目录不完整。');
   const { count, size, offset } = findDirectory(bytes, start);
-  if (offset >= start) return readDirectory(bytes.subarray(offset - start, offset - start + size), count);
-  const central = await request(url, { signal, headers: { Range: 'bytes=' + offset + '-' + (offset + size - 1) } });
-  if (central.status !== 206) return readWhole(central, record.size);
-  if (central.headers.get('content-range') !== 'bytes ' + offset + '-' + (offset + size - 1) + '/' + range[3]) {
-    await central.body?.cancel();
-    throw new Error('服务器返回的压缩包目录范围无效。');
+  let whole;
+  async function read(from, length, currentSignal) {
+    currentSignal.throwIfAborted();
+    if (whole) return whole.subarray(from, from + length);
+    if (from >= start) return bytes.subarray(from - start, from - start + length);
+    const end = from + length - 1;
+    const response = await request(url, { signal: currentSignal, headers: { Range: 'bytes=' + from + '-' + end } });
+    if (response.status !== 206) {
+      whole = await readWhole(response, total, fallbackLimit);
+      if (whole.length !== total) throw new Error('压缩包数据不完整。');
+      return whole.subarray(from, from + length);
+    }
+    if (response.headers.get('content-range') !== 'bytes ' + from + '-' + end + '/' + total) {
+      await response.body?.cancel();
+      throw new Error('服务器返回的压缩包数据范围无效。');
+    }
+    const part = await readBytes(response, length);
+    if (part.length !== length) throw new Error('压缩包数据不完整。');
+    return part;
   }
-  const directory = await readBytes(central, size);
-  if (directory.length !== size) throw new Error('压缩包目录不完整。');
-  return readDirectory(directory, count);
+  const directory = size ? await read(offset, size, signal) : new Uint8Array();
+  return openArchive(readDirectory(directory, count), offset, read);
 }

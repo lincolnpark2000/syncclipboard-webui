@@ -94,7 +94,7 @@ function copyLabel(record) {
   return record.type === 'Image' ? '复制图片' : '复制分享链接';
 }
 
-const thumbnailIcons = { image: Image, video: FileVideo, pdf: FilePdf, docx: FileText, text: FileText, audio: Waveform, group: FileArchive };
+const thumbnailIcons = { image: Image, video: FileVideo, pdf: FilePdf, docx: FileText, text: FileText, audio: Waveform };
 
 export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layout, thumbnailQueue }) {
   const waterfall = layout === 'waterfall';
@@ -110,7 +110,8 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
   const hasImage = record.type === 'Image' && record.hasData;
   const format = attachmentFormat(record);
   const isVideo = format?.kind === 'video';
-  const thumbKind = hasImage ? 'image' : (shortcuts || isVideo ? format?.kind : undefined);
+  const group = shortcuts && record.type === 'Group';
+  const thumbKind = group ? 'group-list' : hasImage ? 'image' : (shortcuts || isVideo ? format?.kind : undefined);
   const isMedia = isVideo || format?.kind === 'audio';
   const canDownload = record.type !== 'Text' && record.hasData;
   const canReadFullText = detailed && record.type === 'Text'
@@ -119,7 +120,7 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
   const cover = detailed && Boolean(thumbKind);
   const overCover = waterfall && cover;
   const thumbnail = <RecordThumbnail record={record} kind={thumbKind} icon={thumbnailIcons[thumbKind] ?? KindIcon}
-    queue={thumbnailQueue} cover={cover} badge={extension || label} />;
+    queue={thumbnailQueue} cover={cover} badge={extension || label} groupNames={group ? groupFiles(record) : undefined} />;
   const previewVerb = hasImage ? '查看原图' : '预览';
   const previewHeading = previewVerb + ' ' + title;
   const coverContent = <>{thumbnail}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { File, Folder } from '@phosphor-icons/react';
 import { loadThumbnail } from './thumbnail-data.js';
 
 export function createThumbnailQueue(persistentCache) {
@@ -155,7 +156,7 @@ export function createThumbnailQueue(persistentCache) {
   };
 }
 
-const supportedKinds = new Set(['image', 'video', 'pdf', 'docx', 'text', 'group']);
+const supportedKinds = new Set(['image', 'video', 'pdf', 'docx', 'text', 'group-list']);
 
 function previewDuration(seconds) {
   const value = Math.floor(seconds);
@@ -165,12 +166,12 @@ function previewDuration(seconds) {
   return hours ? hours + ':' + minutes.padStart(2, '0') + ':' + remaining : minutes + ':' + remaining;
 }
 
-export function RecordThumbnail({ record, kind, icon: Icon, queue, cover, badge }) {
+export function RecordThumbnail({ record, kind, icon: Icon, queue, cover, badge, groupNames }) {
   const ref = useRef(null);
   const [preview, setPreview] = useState(null);
-  const { hash, type, size } = record;
+  const { hash, type, size, hasData } = record;
   useEffect(() => {
-    if (!supportedKinds.has(kind)) return;
+    if (!supportedKinds.has(kind) || !hasData) return;
     let imageUrl;
     const stop = queue.watch(ref.current, type + '/' + hash + '/' + kind,
       (signal, slow) => loadThumbnail({ hash, type, size }, kind, signal, slow),
@@ -182,12 +183,23 @@ export function RecordThumbnail({ record, kind, icon: Icon, queue, cover, badge 
       stop();
       if (imageUrl) URL.revokeObjectURL(imageUrl);
     };
-  }, [queue, hash, type, size, kind]);
+  }, [queue, hash, type, size, kind, hasData]);
 
+  const names = preview?.groupNames ?? groupNames;
+  const extra = (preview?.groupCount ?? groupNames?.length ?? 0) - 3;
   const appearance = cover ? ' record-cover' + (kind === 'image' || kind === 'video' ? ' record-cover-media' : '') : '';
   return <span className={'record-visual' + appearance + (preview ? ' record-visual-ready' : '')} aria-hidden="true" ref={ref}>
     {preview?.imageUrl ? <img src={preview.imageUrl} alt="" decoding="async" />
-      : preview?.text ? <span className="record-visual-text">{preview.text}</span>
+      : names?.length ? <span className="record-group-sheet">
+        {names.slice(0, 3).map((path, index) => {
+          const EntryIcon = /[\\/]$/.test(path) ? Folder : File;
+          return <span className="record-group-line" key={index}>
+            <EntryIcon size={14} aria-hidden="true" /><span>{path.replace(/[\\/]+$/, '').split(/[\\/]/).pop()}</span>
+          </span>;
+        })}
+        {extra > 0 && <span className="record-group-count">还有 {extra} 项</span>}
+      </span>
+        : preview?.text ? <span className="record-visual-text">{preview.text}</span>
         : <Icon size={cover ? 36 : 22} weight="duotone" />}
     {cover && badge && <span className="record-cover-badge">{badge}</span>}
     {cover && preview?.duration > 0 && <span className="record-cover-duration">{previewDuration(preview.duration)}</span>}

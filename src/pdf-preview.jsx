@@ -7,8 +7,9 @@ import { IconButton, Notice } from './ui.jsx';
 const maxBytes = 16 * 1024 ** 2;
 const largePdf = '此 PDF 较大，请在新窗口打开原件。';
 
-export function PdfPreview({ record }) {
-  const url = recordUrl(record, 'data');
+export function PdfPreview({ record, file, fileUrl }) {
+  const url = record ? recordUrl(record, 'data') : fileUrl;
+  const size = record?.size ?? file?.size;
   const [loaded, setLoaded] = useState(null);
   const [page, setPage] = useState(1);
   const [frame, setFrame] = useState(null);
@@ -19,15 +20,20 @@ export function PdfPreview({ record }) {
     const { signal } = controller;
     let task;
     async function load() {
-      if (record.size > maxBytes) throw new Error(largePdf);
-      const response = await request(url, { signal });
-      if (Number(response.headers.get('content-length')) > maxBytes) {
-        await response.body?.cancel();
-        throw new Error(largePdf);
+      if (size > maxBytes) throw new Error(largePdf);
+      let bytes;
+      if (file) {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      } else {
+        const response = await request(url, { signal });
+        if (Number(response.headers.get('content-length')) > maxBytes) {
+          await response.body?.cancel();
+          throw new Error(largePdf);
+        }
+        const { chunks, truncated } = await readLimited(response, maxBytes);
+        if (truncated) throw new Error(largePdf);
+        bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
       }
-      const { chunks, truncated } = await readLimited(response, maxBytes);
-      if (truncated) throw new Error(largePdf);
-      const bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
       const { openPdf, renderPdfPage } = await import('./pdf-thumbnail.js');
       signal.throwIfAborted();
       task = openPdf(bytes);
@@ -41,7 +47,7 @@ export function PdfPreview({ record }) {
       controller.abort();
       task?.destroy().catch(() => {});
     };
-  }, [url, record.size]);
+  }, [url, size, file]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -72,7 +78,7 @@ export function PdfPreview({ record }) {
         <IconButton icon={CaretRight} label="下一页 PDF" disabled={page >= loaded.pdf.numPages}
           onClick={() => { setError(''); setPage(page + 1); }} />
       </div>}
-      <a className="button neutral" href={recordUrl(record, 'inline')} target="_blank" rel="noopener">
+      <a className="button neutral" href={record ? recordUrl(record, 'inline') : fileUrl} target="_blank" rel="noopener">
         <ArrowSquareOut size={17} />打开 PDF 原件
       </a>
     </div>

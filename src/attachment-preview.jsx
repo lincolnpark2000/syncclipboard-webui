@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Eye, PlayCircle } from '@phosphor-icons/react';
-import { filePreviewFormat, groupPreviewFormat } from '../server/preview-formats.mjs';
+import { filePreviewFormat } from '../server/preview-formats.mjs';
 import { recordUrl, request } from './api.js';
 import { decodeText, readLimited } from './preview-data.js';
 import { PdfPreview } from './pdf-preview.jsx';
@@ -30,25 +30,6 @@ async function loadDocument(record, kind, signal) {
     if (error instanceof Error && !('code' in error)) throw error;
     throw new Error('无法读取这份 Word 文档，请下载查看。');
   }
-}
-
-async function loadGroup(record, signal) {
-  const { readZipPreview } = await import('./zip-preview.js');
-  const response = await request(recordUrl(record, 'data'), { signal });
-  const limit = 12 * 1024 ** 2;
-  const member = await readZipPreview(response, limit, (name) => {
-    const format = groupPreviewFormat(name);
-    if (format?.kind === 'text') return { bytes: textLimit, prefix: true };
-    if (format?.kind === 'image') return { bytes: limit };
-    return null;
-  }, signal);
-  if (!member) throw new Error('这个文件组的当前读取范围内没有可预览的图片或文本，可下载查看。');
-  const name = member.name.split(/[\\/]/).pop();
-  const format = groupPreviewFormat(member.name);
-  if (format.kind === 'text') {
-    return { name, text: decodeText(new Uint8Array(await member.blob.arrayBuffer()), member.truncated), truncated: member.truncated };
-  }
-  return { name, image: member.blob.slice(0, member.blob.size, format.mime) };
 }
 
 async function loadPlaybackFallback(url, size, signal) {
@@ -110,7 +91,7 @@ function MediaPlayback({ kind, url, size, cacheScope, autoPlay }) {
   return kind === 'video' ? <video {...props} ref={player} className="attachment-video" playsInline /> : <audio {...props} />;
 }
 
-function WordDocument({ blocks, truncated }) {
+export function WordDocument({ blocks, truncated }) {
   return <>
     <div className="attachment-document" tabIndex={0} aria-label="Word 正文">
       {blocks.length === 0 && <p className="muted">文档没有可预览的正文。</p>}
@@ -137,27 +118,19 @@ export function AttachmentPreview({ record, startOpen = false, cacheScope, autoP
   const url = recordUrl(record, 'inline');
 
   useEffect(() => {
-    if (!open || !['docx', 'text', 'group'].includes(kind)) return;
+    if (!open || !['docx', 'text'].includes(kind)) return;
     const controller = new AbortController();
-    let objectUrl;
-    const signal = controller.signal;
-    const task = kind === 'group' ? loadGroup(record, signal) : loadDocument(record, kind, signal);
-    task.then((data) => {
-      if (controller.signal.aborted) return;
-      if (data.image) objectUrl = URL.createObjectURL(data.image);
-      setResult(objectUrl ? { src: objectUrl, name: data.name } : data);
+    loadDocument(record, kind, controller.signal).then((data) => {
+      if (!controller.signal.aborted) setResult(data);
     }).catch((issue) => {
       if (!controller.signal.aborted) {
         setError(issue instanceof TypeError ? '无法读取此附件，请下载查看。' : issue.message);
       }
     });
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
+    return () => controller.abort();
   }, [kind, open, url, record.size]);
 
-  if (!kind) return null;
+  if (!kind || kind === 'group') return null;
   if (kind === 'pdf' && open) return <PdfPreview record={record} />;
   if (!open) return <div className="attachment-preview">
     <button className="button neutral" type="button" onClick={() => setOpen(true)}>
@@ -172,14 +145,10 @@ export function AttachmentPreview({ record, startOpen = false, cacheScope, autoP
       <img src={url} alt={record.text} decoding="async" onError={() => setError('无法预览此图片，可以下载查看。')} />
     </div>}
     {kind !== 'image' && !media && !error && !result && <p className="muted" role="status">正在读取附件…</p>}
-    {result?.name && <p className="muted attachment-caption">{result.name}</p>}
-    {result && (kind === 'text' || (kind === 'group' && !result.src)) && <>
+    {result && kind === 'text' && <>
       <pre className="detail-text" tabIndex={0} aria-label="文件正文">{result.text || '此文件没有文字。'}</pre>
       {result.truncated && <p className="muted attachment-caption">已显示文件开头的 512 KB。下载可查看全文。</p>}
     </>}
-    {kind === 'group' && result?.src && !error && <div className="detail-image">
-      <img src={result.src} alt={result.name} decoding="async" onError={() => setError('当前浏览器无法预览组内的图片，可下载查看。')} />
-    </div>}
     {result && kind === 'docx' && <WordDocument {...result} />}
   </section>;
 }

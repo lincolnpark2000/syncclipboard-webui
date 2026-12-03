@@ -43,6 +43,7 @@ export function Dialog({ title, children, onClose, busy = false, panelClass = ''
   }, []);
   return <dialog ref={ref} className={'dialog ' + panelClass} aria-label={title} {...interactions} onCancel={(event) => {
     event.preventDefault();
+    event.stopPropagation();
     if (!busy) onClose();
   }} onClick={(event) => {
     if (event.target === ref.current && !busy) onClose();

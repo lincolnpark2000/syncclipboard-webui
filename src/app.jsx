@@ -33,16 +33,24 @@ function MenuItem({ item, active, onChoose, compact, standalone }) {
   </button>;
 }
 
-function MobileNavigation({ view, onChoose, onFilter, filterOpen, filtered, onCompose, online }) {
+function FilterToggle({ compact, onFilter, onClearFilter, filterOpen, type }) {
+  return <div className={'filter-toggle' + (compact ? '' : ' desktop-filter')}>
+    <button type="button" className={(compact ? 'nav-item' : 'button neutral') + (type ? ' active' : '')}
+      onClick={onFilter} aria-haspopup="dialog" aria-expanded={filterOpen} title={type ? '当前筛选：' + kinds[type].label : undefined}>
+      <FunnelSimple size={compact ? 24 : 17} weight={type ? 'fill' : 'bold'} aria-hidden="true" /><span>筛选</span>
+    </button>
+    {type && <button type="button" className="filter-reset" onClick={onClearFilter}
+      aria-label="清除筛选" title="清除筛选"><X size={10} weight="bold" aria-hidden="true" /></button>}
+  </div>;
+}
+
+function MobileNavigation({ view, onChoose, onCompose, online, ...filter }) {
   return (
     <nav className="bottom-nav" aria-label="移动端导航">
       <div className="dock-tabs">
         {['history', 'stars'].map((item) =>
           <MenuItem key={item} {...{ item, onChoose }} compact active={item === view} />)}
-        <button type="button" className={'nav-item' + (filtered ? ' active' : '')} onClick={onFilter}
-          aria-haspopup="dialog" aria-expanded={filterOpen}>
-          <FunnelSimple size={24} weight={filtered ? 'fill' : 'bold'} aria-hidden="true" /><span>筛选</span>
-        </button>
+        <FilterToggle compact {...filter} />
         <button type="button" className="nav-item dock-compose" onClick={onCompose} disabled={!online} aria-label="发送剪贴板">
           <PaperPlaneTilt size={24} weight="bold" aria-hidden="true" /><span>发送</span>
         </button>
@@ -52,7 +60,7 @@ function MobileNavigation({ view, onChoose, onFilter, filterOpen, filtered, onCo
   );
 }
 
-function Topbar({ view, onChoose, onCompose, onFilter, filterOpen, filtered, onRefresh, busy, online }) {
+function Topbar({ view, onChoose, onCompose, onRefresh, busy, online, ...filter }) {
   const { label, icon: ViewIcon } = views[view];
   return <header className="topbar">
     <div className="topbar-inner">
@@ -64,10 +72,7 @@ function Topbar({ view, onChoose, onCompose, onFilter, filterOpen, filtered, onR
       <div className="topbar-actions">
         {['history', 'stars'].includes(view) && <IconButton icon={ArrowClockwise} className={busy ? 'refresh spinning' : 'refresh'}
           label="刷新历史" onClick={onRefresh} disabled={busy} />}
-        {view !== 'settings' && <button type="button" className={'button neutral desktop-filter' + (filtered ? ' active' : '')}
-          onClick={onFilter} aria-haspopup="dialog" aria-expanded={filterOpen}>
-          <FunnelSimple size={17} weight={filtered ? 'fill' : 'bold'} aria-hidden="true" />筛选
-        </button>}
+        {view !== 'settings' && <FilterToggle {...filter} />}
         <button className="button primary compose-button" aria-label="发送剪贴板" onClick={onCompose} disabled={!online}>
           <Plus size={18} weight="bold" /><span aria-hidden="true">发送</span>
         </button>
@@ -103,13 +108,6 @@ function Filters({ type, position, onClose, onChange }) {
       </div>
     </div>
   </Dialog>;
-}
-
-function ActiveFilters({ type, onClear }) {
-  return <div className="active-filters" role="group" aria-label="当前筛选">
-    <div className="active-filter-values"><span>{kinds[type].label}</span></div>
-    <button type="button" className="button quiet clear-filters" onClick={onClear}><X size={15} aria-hidden="true" />清除筛选</button>
-  </div>;
 }
 
 function groupRecords(records, sort) {
@@ -581,7 +579,7 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
 
   const onCompose = () => setCompose(true);
   const navActions = { view, online, onCompose, onChoose: selectView, onFilter: openFilters,
-    filterOpen: Boolean(filterPosition), filtered };
+    filterOpen: Boolean(filterPosition), type, onClearFilter: () => changeFilter('') };
   return <div className="app" style={fullWidth ? undefined : { '--workspace-width': contentWidth + 'px' }}>
     <MobileNavigation {...navActions} />
     <div className="workspace">
@@ -591,7 +589,6 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
         {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut, recordLayout, contentWidth, fullWidth }} {...install}
           onRecordLayout={chooseRecordLayout} onContentWidth={chooseContentWidth} onFullWidth={chooseFullWidth} /> : <>
           {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
-          {filtered && <ActiveFilters type={type} onClear={() => changeFilter('')} />}
           {enabled && <Timeline {...{ history, groups, view, sort, onCopy, thumbnailQueue }} filtered={filtered || Boolean(activeSearch)} onToggle={toggleRecord}
             busy={pending} onOpen={openRecord} layout={cardLayout} />}
         </>}
