@@ -129,9 +129,28 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
   const otherTags = source?.badge ? record.tags.filter((tag) => tag !== source.label) : record.tags;
   const visibleTags = otherTags.slice(0, detailed ? 3 : medium ? 2 : 1);
   function open() { onOpen(record, medium && format ? 'preview' : 'detail'); }
+  const overCover = waterfall && thumbKind === 'image';
+  const coverButton = <button className="record-cover-link" type="button" aria-label={previewHeading}
+    onClick={() => onOpen(record, 'preview')}>{coverContent}</button>;
+  const actions = <div className={'record-actions' + (overCover ? ' cover-actions' : '')} role="group" aria-label="记录快捷操作">
+    {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={19} weight={shortcuts ? 'bold' : 'regular'}
+      label={labelForCopy} onClick={() => onCopy(record)} />}
+    {shortcuts && <>
+      <IconButton icon={Star} className={record.starred ? 'record-action-star' : ''} weight={record.starred ? 'fill' : 'bold'}
+        label={record.starred ? '取消收藏' : '收藏'} aria-pressed={record.starred} disabled={busy} onClick={() => onToggle(record, 'starred')} />
+      <IconButton icon={PushPin} weight={record.pinned ? 'fill' : 'bold'}
+        label={record.pinned ? '取消置顶' : '置顶'} aria-pressed={record.pinned} disabled={busy} onClick={() => onToggle(record, 'pinned')} />
+      {canReadFullText && <IconButton icon={Eye} className="record-action-preview" weight="bold" caption="全文"
+        label="查看全文" onClick={() => onOpen(record)} />}
+      {canDownload && <a className="icon-button record-action-download" href={recordUrl(record, 'download')} download
+        aria-label="下载附件" title="下载附件"><DownloadSimple size={19} weight="bold" aria-hidden="true" />
+        {detailed && <span className="icon-caption" aria-hidden="true">下载</span>}</a>}
+    </>}
+    <IconButton icon={DotsThree} size={23} weight={shortcuts ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
+      onClick={() => onOpen(record, 'options')} disabled={busy} />
+  </div>;
   return <article className={'record-card kind-' + color + (cover ? ' record-cover-card' : '')}>
-    {cover && <button className="record-cover-link" type="button" aria-label={previewHeading}
-      onClick={() => onOpen(record, 'preview')}>{coverContent}</button>}
+    {cover && (overCover ? <div className="record-cover-tools">{coverButton}{actions}</div> : coverButton)}
     {medium && <button className="record-medium-media" type="button" onClick={open}
       aria-label={thumbKind ? previewHeading : '查看 ' + title}>{thumbnail}</button>}
     <button className="record-open" type="button" onClick={open} aria-label={'打开 ' + title}>
@@ -154,23 +173,7 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
         {detailed && preview && <p className="record-expanded-text">{preview}</p>}
       </div>
     </button>
-    <div className="record-actions" role="group" aria-label="记录快捷操作">
-      {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={19} weight={shortcuts ? 'bold' : 'regular'}
-        label={labelForCopy} onClick={() => onCopy(record)} />}
-      {shortcuts && <>
-        <IconButton icon={Star} className={record.starred ? 'record-action-star' : ''} weight={record.starred ? 'fill' : 'bold'}
-          label={record.starred ? '取消收藏' : '收藏'} aria-pressed={record.starred} disabled={busy} onClick={() => onToggle(record, 'starred')} />
-        <IconButton icon={PushPin} weight={record.pinned ? 'fill' : 'bold'}
-          label={record.pinned ? '取消置顶' : '置顶'} aria-pressed={record.pinned} disabled={busy} onClick={() => onToggle(record, 'pinned')} />
-        {canReadFullText && <IconButton icon={Eye} className="record-action-preview" weight="bold" caption="全文"
-          label="查看全文" onClick={() => onOpen(record)} />}
-        {canDownload && <a className="icon-button record-action-download" href={recordUrl(record, 'download')} download
-          aria-label="下载附件" title="下载附件"><DownloadSimple size={19} weight="bold" aria-hidden="true" />
-          {detailed && <span className="icon-caption" aria-hidden="true">下载</span>}</a>}
-      </>}
-      <IconButton icon={DotsThree} size={23} weight={shortcuts ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
-        onClick={() => onOpen(record, 'options')} disabled={busy} />
-    </div>
+    {!overCover && actions}
   </article>;
 }
 
