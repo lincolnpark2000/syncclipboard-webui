@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowClockwise, ArrowDown, CaretDown, Cards, CheckCircle, ClipboardText, CloudCheck,
-  CloudSlash, Database, DeviceMobile, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon, Palette, Plus,
+  CloudSlash, Database, DeviceMobile, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon, Palette, Plus, Rows,
   SignOut, SlidersHorizontal, Star, Sun, Tag, X,
 } from '@phosphor-icons/react';
 import { api, copyImage, copyText, json, recordKey, recordUrl, writeClipboardText } from './api.js';
@@ -149,12 +149,13 @@ function HistoryTail({ history }) {
   </div>;
 }
 
-function Timeline({ history, groups, view, sort, search, type, tag, onOpen, onCopy, onToggle, busy, detailed, thumbnailQueue }) {
+function Timeline({ history, groups, view, sort, search, type, tag, onOpen, onCopy, onToggle, busy, layout, thumbnailQueue }) {
   const { records, more, busy: loading, error, page } = history;
+  const grid = 'record-grid record-grid-' + layout;
   if (loading && page === 0) {
     return <div role="status" className="timeline-loading">
       <span className="sr-only">正在读取历史…</span>
-      <div className="record-grid skeletons" aria-hidden="true">{[0, 1, 2, 3].map((key) => <div key={key}><i /><i /><i /></div>)}</div>
+      <div className={grid + ' skeletons'} aria-hidden="true">{[0, 1, 2, 3].map((key) => <div key={key}><i /><i /><i /></div>)}</div>
     </div>;
   }
   if (error && !records.length) {
@@ -172,8 +173,8 @@ function Timeline({ history, groups, view, sort, search, type, tag, onOpen, onCo
   return <div className="timeline">
     {groups.map(({ label, date, records: items }) => <section key={label ?? date?.toDateString() ?? 'unknown'} className="day">
       <header className="day-heading"><h2>{label ?? dayLabel(date)}</h2></header>
-      <div className={'record-grid' + (detailed ? ' record-grid-detailed' : '')}>
-        {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onCopy, onToggle, detailed, thumbnailQueue }}
+      <div className={grid}>
+        {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onCopy, onToggle, layout, thumbnailQueue }}
           busy={busy?.has(recordKey(record))} />)}
       </div>
     </section>)}
@@ -189,8 +190,9 @@ const themeOptions = [
 ];
 
 const layoutOptions = [
-  { value: 'compact', label: '紧凑', icon: ListDashes },
-  { value: 'detailed', label: '详细', icon: Cards },
+  { value: 'compact', label: '紧凑', icon: ListDashes, description: '小缩略图和单行摘要，一屏浏览更多记录。' },
+  { value: 'medium', label: '适中', icon: Rows, description: '左侧缩略图适度放大，右侧显示信息和快捷操作。' },
+  { value: 'detailed', label: '详细', icon: Cards, description: '封面预览、多行文字和快捷操作。' },
 ];
 const layoutStorageKey = 'syncclip.record-layout';
 
@@ -212,13 +214,12 @@ function Settings({ session, stats, config, online, onSignOut, install, installe
       <div className="settings-heading">
         <span className="setting-icon kind-blue"><Cards size={20} weight="duotone" /></span><h2>首页记录</h2>
       </div>
-      <div className="segmented theme-options layout-options" role="group" aria-label="首页记录布局">
+      <div className="segmented theme-options" role="group" aria-label="首页记录布局">
         {layoutOptions.map(({ value, label, icon: Icon }) => <button type="button" key={value}
           className={recordLayout === value ? 'selected' : ''} aria-pressed={recordLayout === value}
           onClick={() => onRecordLayout(value)}><Icon size={17} />{label}</button>)}
       </div>
-      <p className="muted layout-description">{recordLayout === 'detailed'
-        ? '封面预览、多行文字和快捷操作。' : '缩略图和单行摘要，一屏浏览更多记录。'}</p>
+      <p className="muted layout-description">{layoutOptions.find(({ value }) => value === recordLayout)?.description}</p>
     </section>
     <section className="settings-card settings-connection">
       <div className="settings-heading"><span className="setting-icon kind-violet"><Globe size={20} weight="duotone" /></span><h2>服务器连接</h2></div>
@@ -289,7 +290,8 @@ function Workspace({ session, config, onSignOut }) {
   const [thumbnailQueue] = useState(createThumbnailQueue);
   const [recordLayout, setRecordLayout] = useState(() => {
     try {
-      if (localStorage.getItem(layoutStorageKey) === 'detailed') return 'detailed';
+      const saved = localStorage.getItem(layoutStorageKey);
+      if (layoutOptions.some(({ value }) => value === saved)) return saved;
     } catch { /* Storage can be disabled by the browser. */ }
     return 'compact';
   });
@@ -508,7 +510,7 @@ function Workspace({ session, config, onSignOut }) {
           <Filters key={view} {...{ type, sort, tag }} tagsEnabled={session.capabilities.tags}
             onType={setType} onSort={setSort} onTag={setTag} />
           {enabled && <Timeline {...{ history, groups, view, sort, type, tag, onCopy, thumbnailQueue }} search={activeSearch} onToggle={toggleRecord}
-            busy={pending} onOpen={openRecord} detailed={view === 'history' && recordLayout === 'detailed'} />}
+            busy={pending} onOpen={openRecord} layout={view === 'history' ? recordLayout : 'compact'} />}
         </>}
       </main>
     </div>

@@ -96,52 +96,60 @@ function copyLabel(record) {
 
 const thumbnailIcons = { image: Image, video: FileVideo, pdf: FilePdf, docx: FileText, text: FileText, audio: Waveform, group: FileArchive };
 
-export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, detailed, thumbnailQueue }) {
+export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layout, thumbnailQueue }) {
+  const detailed = layout === 'detailed';
+  const medium = layout === 'medium';
+  const shortcuts = detailed || medium;
   const { label, icon: KindIcon, color } = kinds[record.type];
   const timestamp = recordDate(record, sort);
+  const title = recordTitle(record);
   const preview = record.type === 'Text' ? textPreview(record, detailed) : '';
   const size = record.type === 'Text' ? '' : displaySize(record.size);
   const labelForCopy = copyLabel(record);
   const hasImage = record.type === 'Image' && record.hasData;
-  const format = detailed && attachmentFormat(record);
+  const format = shortcuts && attachmentFormat(record);
   const thumbKind = hasImage ? 'image' : format?.kind;
   const isMedia = format?.kind === 'video' || format?.kind === 'audio';
   const canDownload = record.type !== 'Text' && record.hasData;
   const canReadFullText = detailed && record.type === 'Text'
     && (record.hasData || preview.length > 150 || preview.split('\n').length > 5);
-  const extension = detailed && record.type === 'File' ? /\.([a-z\d]{1,12})$/i.exec(record.text.trim())?.[1].toUpperCase() : '';
+  const extension = shortcuts && record.type === 'File' ? /\.([a-z\d]{1,12})$/i.exec(record.text.trim())?.[1].toUpperCase() : '';
   const cover = detailed && Boolean(thumbKind);
   const thumbnail = <RecordThumbnail record={record} kind={thumbKind} icon={thumbnailIcons[thumbKind] ?? KindIcon}
     queue={thumbnailQueue} cover={cover} badge={extension || label} />;
   const previewVerb = hasImage ? '查看原图' : '预览';
-  const previewHeading = previewVerb + ' ' + recordTitle(record);
+  const previewHeading = previewVerb + ' ' + title;
   const coverContent = <>{thumbnail}<span className="cover-preview-action" aria-hidden="true">
     {isMedia ? <PlayCircle size={22} weight="bold" /> : <Eye size={21} weight="bold" />}{previewVerb}
   </span></>;
-  const visibleTags = record.tags.slice(0, detailed ? 3 : 1);
+  const visibleTags = record.tags.slice(0, detailed ? 3 : medium ? 2 : 1);
+  function open() { onOpen(record, medium && format ? 'preview' : 'detail'); }
   return <article className={'record-card kind-' + color + (cover ? ' record-cover-card' : '')}>
     {cover && <button className="record-cover-link" type="button" aria-label={previewHeading}
       onClick={() => onOpen(record, 'preview')}>{coverContent}</button>}
-    <button className="record-open" type="button" onClick={() => onOpen(record)} aria-label={'打开 ' + recordTitle(record)}>
-      {!cover && thumbnail}
+    {medium && <button className="record-medium-media" type="button" onClick={open}
+      aria-label={thumbKind ? previewHeading : '查看 ' + title}>{thumbnail}</button>}
+    <button className="record-open" type="button" onClick={open} aria-label={'打开 ' + title}>
+      {!cover && !medium && thumbnail}
       <div className="record-copy">
-        <h3>{recordTitle(record)}</h3>
-        {!detailed && preview && <p>{preview}</p>}
+        <h3>{title}</h3>
+        {!shortcuts && preview && <p>{preview}</p>}
         <div className="record-meta">
-          {!detailed && record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
-          {!detailed && record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
+          {!shortcuts && record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
+          {!shortcuts && record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
           {timestamp && <time dateTime={timestamp.toISOString()}>{timeFormatter.format(timestamp)}</time>}
           {record.type !== 'Text' && <span>{[cover ? '' : extension || label, size].filter(Boolean).join(' · ')}</span>}
           {visibleTags.length > 0 && <span className="record-tag"><Tag size={12} />{visibleTags.join(' · ')}
             {record.tags.length > visibleTags.length && ' +' + (record.tags.length - visibleTags.length)}</span>}
         </div>
+        {medium && preview && <p>{preview}</p>}
         {detailed && preview && <p className="record-expanded-text">{preview}</p>}
       </div>
     </button>
     <div className="record-actions" role="group" aria-label="记录快捷操作">
-      {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={19} weight={detailed ? 'bold' : 'regular'}
+      {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={19} weight={shortcuts ? 'bold' : 'regular'}
         label={labelForCopy} onClick={() => onCopy(record)} />}
-      {detailed && <>
+      {shortcuts && <>
         <IconButton icon={Star} className={record.starred ? 'record-action-star' : ''} weight={record.starred ? 'fill' : 'bold'}
           label={record.starred ? '取消收藏' : '收藏'} aria-pressed={record.starred} disabled={busy} onClick={() => onToggle(record, 'starred')} />
         <IconButton icon={PushPin} weight={record.pinned ? 'fill' : 'bold'}
@@ -150,9 +158,9 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, detai
           label="查看全文" onClick={() => onOpen(record)} />}
         {canDownload && <a className="icon-button record-action-download" href={recordUrl(record, 'download')} download
           aria-label="下载附件" title="下载附件"><DownloadSimple size={19} weight="bold" aria-hidden="true" />
-          <span className="icon-caption" aria-hidden="true">下载</span></a>}
+          {detailed && <span className="icon-caption" aria-hidden="true">下载</span>}</a>}
       </>}
-      <IconButton icon={DotsThree} size={23} weight={detailed ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
+      <IconButton icon={DotsThree} size={23} weight={shortcuts ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
         onClick={() => onOpen(record, 'options')} disabled={busy} />
     </div>
   </article>;
