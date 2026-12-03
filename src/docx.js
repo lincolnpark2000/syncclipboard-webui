@@ -34,7 +34,11 @@ export function parseDocx(bytes) {
     return true;
   } });
   if (!entries[documentPart]) throw new Error('未找到 Word 正文，请下载查看。');
-  const text = new TextDecoder().decode(entries[documentPart]);
+  return parseWordBody(entries[documentPart]);
+}
+
+function parseWordBody(bytes) {
+  const text = new TextDecoder().decode(bytes);
   if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(text)) throw new Error('这份 Word 文档的正文格式无法预览。');
   const xml = new DOMParser().parseFromString(text, 'application/xml');
   const ns = xml.documentElement.namespaceURI;
@@ -62,16 +66,9 @@ export function parseDocx(bytes) {
   return { blocks, truncated };
 }
 
-export function docxThumbnail(bytes) {
-  let selected = false;
-  const entries = unzipSync(bytes, { filter: ({ name, originalSize }) => {
-    if (selected || originalSize > 192 * 1024 || !/^docProps\/thumbnail\.(?:png|jpe?g)$/i.test(name)) return false;
-    selected = true;
-    return true;
-  } });
-  const entry = Object.entries(entries)[0];
-  if (entry) return { image: new Blob([entry[1]], { type: /\.png$/i.test(entry[0]) ? 'image/png' : 'image/jpeg' }) };
-  const text = parseDocx(bytes).blocks.filter((block) => block.kind !== 'table').slice(0, 3)
-    .map((block) => block.value.slice(0, 160)).join('\n').trim();
+export function wordBodyThumbnail(bytes) {
+  const text = parseWordBody(bytes).blocks.slice(0, 7).map((block) =>
+    block.kind === 'table' ? block.rows.slice(0, 3).map((row) => row.join('  ·  ')).join('\n') : block.value,
+  ).join('\n').trim().slice(0, 430);
   return text ? { text } : null;
 }

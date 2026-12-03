@@ -131,9 +131,17 @@ export function createThumbnailQueue() {
   };
 }
 
-const supportedKinds = new Set(['image', 'video', 'pdf', 'docx', 'text']);
+const supportedKinds = new Set(['image', 'video', 'pdf', 'docx', 'text', 'group']);
 
-export function RecordThumbnail({ record, kind, icon: Icon, queue }) {
+function previewDuration(seconds) {
+  const value = Math.floor(seconds);
+  const hours = Math.floor(value / 3600);
+  const minutes = String(Math.floor(value / 60) % 60);
+  const remaining = String(value % 60).padStart(2, '0');
+  return hours ? hours + ':' + minutes.padStart(2, '0') + ':' + remaining : minutes + ':' + remaining;
+}
+
+export function RecordThumbnail({ record, kind, icon: Icon, queue, cover, badge }) {
   const ref = useRef(null);
   const [preview, setPreview] = useState(null);
   const { hash, type, size } = record;
@@ -144,7 +152,7 @@ export function RecordThumbnail({ record, kind, icon: Icon, queue }) {
       (signal, slow) => loadThumbnail({ hash, type, size }, kind, signal, slow),
       (result) => {
         if (result.image) imageUrl = URL.createObjectURL(result.image);
-        setPreview(imageUrl ? { imageUrl } : result);
+        setPreview(imageUrl ? { imageUrl, duration: result.duration } : result);
       });
     return () => {
       stop();
@@ -152,9 +160,12 @@ export function RecordThumbnail({ record, kind, icon: Icon, queue }) {
     };
   }, [queue, hash, type, size, kind]);
 
-  return <span className={'record-visual' + (preview ? ' record-visual-ready' : '')} aria-hidden="true" ref={ref}>
+  const appearance = cover ? ' record-cover' + (kind === 'image' || kind === 'video' ? ' record-cover-media' : '') : '';
+  return <span className={'record-visual' + appearance + (preview ? ' record-visual-ready' : '')} aria-hidden="true" ref={ref}>
     {preview?.imageUrl ? <img src={preview.imageUrl} alt="" decoding="async" />
       : preview?.text ? <span className="record-visual-text">{preview.text}</span>
-        : <Icon size={22} weight="duotone" />}
+        : <Icon size={cover ? 36 : 22} weight="duotone" />}
+    {cover && badge && <span className="record-cover-badge">{badge}</span>}
+    {cover && preview?.duration > 0 && <span className="record-cover-duration">{previewDuration(preview.duration)}</span>}
   </span>;
 }

@@ -49,3 +49,9 @@ export function filePreviewFormat(filename) {
   const format = nativeFormats.get(extension);
   return format && { kind: format[0], mime: format[1] };
 }
+
+export function groupPreviewFormat(filename) {
+  if (filename.startsWith('__MACOSX/') || /(?:^|\/)\._/.test(filename)) return null;
+  const format = filePreviewFormat(filename);
+  return format?.kind === 'text' || format?.kind === 'image' ? format : null;
+}

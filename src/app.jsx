@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowClockwise, ArrowDown, CaretDown, Cards, CheckCircle, ClockCounterClockwise, CloudCheck,
+  ArrowClockwise, ArrowDown, CaretDown, Cards, CheckCircle, ClipboardText, CloudCheck,
   CloudSlash, Database, DeviceMobile, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon, Palette, Plus,
   SignOut, SlidersHorizontal, Star, Sun, Tag, X,
 } from '@phosphor-icons/react';
@@ -13,17 +13,18 @@ import { Brand, Dialog, Empty, IconButton, Login, Notice } from './ui.jsx';
 import { createThumbnailQueue } from './thumbnails.jsx';
 
 const views = {
-  history: { label: '剪贴板历史', short: '历史', icon: ClockCounterClockwise },
+  history: { label: '剪贴板历史', short: '历史', icon: ClipboardText },
   stars: { label: '收藏', short: '收藏', icon: Star },
   search: { label: '搜索', short: '搜索', icon: MagnifyingGlass },
   settings: { label: '设置', short: '设置', icon: GearSix },
 };
 
-function MenuItem({ item, active, onChoose, compact }) {
+function MenuItem({ item, active, onChoose, compact, standalone }) {
   const { label, short, icon: Icon } = views[item];
-  return <button type="button" className={'nav-item' + (active ? ' active' : '')} onClick={() => onChoose(item)}
+  return <button type="button" className={'nav-item' + (standalone ? ' dock-search' : '') + (active ? ' active' : '')}
+    onClick={() => onChoose(item)}
     aria-current={active ? 'page' : undefined}>
-    <Icon size={compact ? 22 : 20} weight={active ? 'fill' : 'regular'} />
+    <Icon size={compact ? 24 : 20} weight={active && item !== 'search' ? 'fill' : 'bold'} aria-hidden="true" />
     <span>{compact ? short : label}</span>
   </button>;
 }
@@ -47,8 +48,7 @@ function Navigation({ view, onChoose, session, online }) {
         {['history', 'stars', 'settings'].map((item) =>
           <MenuItem key={item} {...{ item, onChoose }} compact active={item === view} />)}
       </div>
-      <IconButton icon={MagnifyingGlass} size={24} className={'dock-search' + (view === 'search' ? ' active' : '')}
-        label="搜索" aria-current={view === 'search' ? 'page' : undefined} onClick={() => onChoose('search')} />
+      <MenuItem item="search" active={view === 'search'} onChoose={onChoose} compact standalone />
     </nav>
   </>;
 }
@@ -222,7 +222,7 @@ function Settings({ session, stats, config, online, onSignOut, install, installe
           onClick={() => onRecordLayout(value)}><Icon size={17} />{label}</button>)}
       </div>
       <p className="muted layout-description">{recordLayout === 'detailed'
-        ? '更大的卡片缩略图、多行文字和快捷操作。' : '缩略图和单行摘要，一屏浏览更多记录。'}</p>
+        ? '封面预览、多行文字和快捷操作。' : '缩略图和单行摘要，一屏浏览更多记录。'}</p>
     </section>
     <section className="settings-card settings-connection">
       <div className="settings-heading"><span className="setting-icon kind-violet"><Globe size={20} weight="duotone" /></span><h2>服务器连接</h2></div>

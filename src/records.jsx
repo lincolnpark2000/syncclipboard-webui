@@ -93,7 +93,7 @@ function copyLabel(record) {
   return record.type === 'Image' ? '复制图片' : '复制分享链接';
 }
 
-const thumbnailIcons = { image: Image, video: FileVideo, pdf: FilePdf, docx: FileText, text: FileText, audio: Waveform };
+const thumbnailIcons = { image: Image, video: FileVideo, pdf: FilePdf, docx: FileText, text: FileText, audio: Waveform, group: FileArchive };
 
 export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, detailed, thumbnailQueue }) {
   const { label, icon: KindIcon, color } = kinds[record.type];
@@ -109,10 +109,23 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, detai
   const canReadFullText = detailed && record.type === 'Text'
     && (record.hasData || preview.length > 150 || preview.split('\n').length > 5);
   const extension = detailed && record.type === 'File' ? /\.([a-z\d]{1,12})$/i.exec(record.text.trim())?.[1].toUpperCase() : '';
+  const cover = detailed && Boolean(thumbKind);
+  const thumbnail = <RecordThumbnail record={record} kind={thumbKind} icon={thumbnailIcons[thumbKind] ?? KindIcon}
+    queue={thumbnailQueue} cover={cover} badge={extension || label} />;
+  const previewVerb = hasImage ? '查看原图' : '预览';
+  const previewHeading = previewVerb + ' ' + recordTitle(record);
+  const coverContent = <>{thumbnail}<span className="cover-preview-action" aria-hidden="true">
+    {isMedia ? <PlayCircle size={22} weight="bold" /> : <Eye size={21} weight="bold" />}{previewVerb}
+  </span></>;
   const visibleTags = record.tags.slice(0, detailed ? 3 : 1);
-  return <article className={'record-card kind-' + color}>
+  return <article className={'record-card kind-' + color + (cover ? ' record-cover-card' : '')}>
+    {cover && (format?.kind === 'pdf'
+      ? <a className="record-cover-link" href={recordUrl(record, 'inline')} target="_blank" rel="noopener"
+        aria-label={previewHeading}>{coverContent}</a>
+      : <button className="record-cover-link" type="button" aria-label={previewHeading}
+        onClick={() => onOpen(record, hasImage ? 'detail' : 'preview')}>{coverContent}</button>)}
     <button className="record-open" type="button" onClick={() => onOpen(record)} aria-label={'打开 ' + recordTitle(record)}>
-      <RecordThumbnail record={record} kind={thumbKind} icon={thumbnailIcons[thumbKind] ?? KindIcon} queue={thumbnailQueue} />
+      {!cover && thumbnail}
       <div className="record-copy">
         <h3>{recordTitle(record)}</h3>
         {!detailed && preview && <p>{preview}</p>}
@@ -120,7 +133,7 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, detai
           {!detailed && record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
           {!detailed && record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
           {timestamp && <time dateTime={timestamp.toISOString()}>{timeFormatter.format(timestamp)}</time>}
-          {record.type !== 'Text' && <span>{[extension || label, size].filter(Boolean).join(' · ')}</span>}
+          {record.type !== 'Text' && <span>{[cover ? '' : extension || label, size].filter(Boolean).join(' · ')}</span>}
           {visibleTags.length > 0 && <span className="record-tag"><Tag size={12} />{visibleTags.join(' · ')}
             {record.tags.length > visibleTags.length && ' +' + (record.tags.length - visibleTags.length)}</span>}
         </div>
@@ -128,23 +141,20 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, detai
       </div>
     </button>
     <div className="record-actions" role="group" aria-label="记录快捷操作">
-      {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={18}
+      {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={19} weight={detailed ? 'bold' : 'regular'}
         label={labelForCopy} onClick={() => onCopy(record)} />}
       {detailed && <>
-        <IconButton icon={Star} className={record.starred ? 'record-action-star' : ''} weight={record.starred ? 'fill' : 'regular'}
+        <IconButton icon={Star} className={record.starred ? 'record-action-star' : ''} weight={record.starred ? 'fill' : 'bold'}
           label={record.starred ? '取消收藏' : '收藏'} aria-pressed={record.starred} disabled={busy} onClick={() => onToggle(record, 'starred')} />
-        <IconButton icon={PushPin} weight={record.pinned ? 'fill' : 'regular'}
+        <IconButton icon={PushPin} weight={record.pinned ? 'fill' : 'bold'}
           label={record.pinned ? '取消置顶' : '置顶'} aria-pressed={record.pinned} disabled={busy} onClick={() => onToggle(record, 'pinned')} />
-        {format?.kind === 'pdf' && <a className="icon-button" href={recordUrl(record, 'inline')} target="_blank" rel="noopener"
-          aria-label="预览 PDF" title="预览 PDF"><Eye size={19} aria-hidden="true" /></a>}
-        {format && format.kind !== 'pdf' && <IconButton icon={isMedia ? PlayCircle : Eye}
-          label={isMedia ? '在线播放' : '在线预览'} onClick={() => onOpen(record, 'preview')} />}
-        {(hasImage || canReadFullText) && <IconButton icon={Eye}
-          label={hasImage ? '查看图片' : '查看全文'} onClick={() => onOpen(record)} />}
-        {canDownload && <a className="icon-button" href={recordUrl(record, 'download')} download
-          aria-label="下载附件" title="下载附件"><DownloadSimple size={19} aria-hidden="true" /></a>}
+        {canReadFullText && <IconButton icon={Eye} className="record-action-preview" weight="bold" caption="全文"
+          label="查看全文" onClick={() => onOpen(record)} />}
+        {canDownload && <a className="icon-button record-action-download" href={recordUrl(record, 'download')} download
+          aria-label="下载附件" title="下载附件"><DownloadSimple size={19} weight="bold" aria-hidden="true" />
+          <span className="icon-caption" aria-hidden="true">下载</span></a>}
       </>}
-      <IconButton icon={DotsThree} size={23} label="更多操作" aria-haspopup="dialog"
+      <IconButton icon={DotsThree} size={23} weight={detailed ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
         onClick={() => onOpen(record, 'options')} disabled={busy} />
     </div>
   </article>;

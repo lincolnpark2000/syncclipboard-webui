@@ -12,9 +12,10 @@ export function Brand({ subtitle = '剪贴板管理' }) {
   </div>;
 }
 
-export function IconButton({ icon: Icon, label, className = '', size = 19, weight = 'regular', ...props }) {
+export function IconButton({ icon: Icon, label, className = '', size = 19, weight = 'regular', caption, ...props }) {
   return <button type="button" className={'icon-button ' + className} title={label} aria-label={label} {...props}>
     <Icon size={size} weight={weight} aria-hidden="true" />
+    {caption && <span className="icon-caption" aria-hidden="true">{caption}</span>}
   </button>;
 }
 

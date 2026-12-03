@@ -13,7 +13,7 @@
     const dark = preference === 'dark' || (preference === 'system' && system.matches);
     root.dataset.appearance = preference;
     root.dataset.theme = dark ? 'dark' : 'light';
-    document.querySelector('meta[name="theme-color"]').content = dark ? '#171722' : '#f5f3fa';
+    document.querySelector('meta[name="theme-color"]').content = dark ? '#161e2c' : '#f5f5fb';
     document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = dark ? 'black-translucent' : 'default';
   }
 

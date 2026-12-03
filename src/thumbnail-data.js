@@ -1,10 +1,10 @@
 import { recordUrl, request } from './api.js';
 import { decodeText, readLimited } from './preview-data.js';
+import { groupPreviewFormat } from '../server/preview-formats.mjs';
 
 const limits = {
   image: [8 * 1024 ** 2, 3 * 1024 ** 2],
   video: [2 * 1024 ** 2, 768 * 1024],
-  docx: [1024 ** 2, 512 * 1024],
   pdf: [2 * 1024 ** 2, 768 * 1024],
   text: [2048, 2048],
 };
@@ -13,7 +13,7 @@ const videoPrefix = 512 * 1024;
 async function readThumbnailFile(record, kind, signal, slow) {
   const budget = limits[kind]?.[Number(slow)];
   if (!budget || (kind !== 'video' && kind !== 'text' && record.size > budget)) return null;
-  const url = recordUrl(record, record.type === 'Image' ? 'preview' : ['docx', 'pdf', 'text'].includes(kind) ? 'data' : 'inline');
+  const url = recordUrl(record, record.type === 'Image' ? 'preview' : ['pdf', 'text'].includes(kind) ? 'data' : 'inline');
   const range = kind === 'video' && (!Number.isFinite(record.size) || record.size > budget);
   const response = await request(url, {
     signal, ...(range && { headers: { Range: 'bytes=0-' + (videoPrefix - 1) } }),
@@ -31,7 +31,7 @@ async function readThumbnailFile(record, kind, signal, slow) {
 
 function frameImage(source, width, height) {
   if (!width || !height) return null;
-  const scale = Math.min(1, 180 / Math.max(width, height));
+  const scale = Math.min(1, 560 / Math.max(width, height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
@@ -73,7 +73,9 @@ async function videoFrame(url, signal) {
       video.src = url;
     });
     signal.throwIfAborted();
-    return await frameImage(video, video.videoWidth, video.videoHeight);
+    const image = await frameImage(video, video.videoWidth, video.videoHeight);
+    const duration = Number.isFinite(video.duration) ? video.duration : null;
+    return image ? { image, duration } : null;
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener('abort', abort);
@@ -87,14 +89,42 @@ async function imageThumbnail(blob, kind, signal) {
   signal.throwIfAborted();
   const url = URL.createObjectURL(blob);
   try {
-    const image = await (kind === 'video' ? videoFrame(url, signal) : imageFrame(url, signal));
+    if (kind === 'video') return await videoFrame(url, signal);
+    const image = await imageFrame(url, signal);
     return image ? { image } : null;
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
+async function archiveThumbnail(record, kind, signal, slow) {
+  const { readZipPreview } = await import('./zip-preview.js');
+  const response = await request(recordUrl(record, 'data'), { signal });
+  const member = await readZipPreview(response, (slow ? 3 : 5) * 1024 ** 2, (name) => {
+    if (kind === 'docx') {
+      if (/^word\/document\.xml$/i.test(name)) return { bytes: 2 * 1024 ** 2 };
+      if (/^docProps\/thumbnail\.(?:png|jpe?g)$/i.test(name)) return { bytes: 192 * 1024 };
+      return null;
+    }
+    const format = groupPreviewFormat(name);
+    if (format?.kind === 'text') return { bytes: 2048, prefix: true };
+    if (format?.kind === 'image') return { bytes: (slow ? 512 : 1536) * 1024 };
+    return null;
+  }, signal);
+  if (!member) return null;
+  if (kind === 'docx' && /\.xml$/i.test(member.name)) {
+    const { wordBodyThumbnail } = await import('./docx.js');
+    return wordBodyThumbnail(new Uint8Array(await member.blob.arrayBuffer()));
+  }
+  if (kind === 'group' && groupPreviewFormat(member.name)?.kind === 'text') {
+    const text = decodeText(new Uint8Array(await member.blob.arrayBuffer()), member.truncated).trim().slice(0, 430);
+    return text ? { text } : null;
+  }
+  return imageThumbnail(member.blob, 'image', signal);
+}
+
 export async function loadThumbnail(record, kind, signal, slow) {
+  if (kind === 'docx' || kind === 'group') return archiveThumbnail(record, kind, signal, slow);
   const file = await readThumbnailFile(record, kind, signal, slow);
   if (!file) return null;
   if (kind === 'image' || kind === 'video') return imageThumbnail(file.blob, kind, signal);
@@ -102,12 +132,6 @@ export async function loadThumbnail(record, kind, signal, slow) {
   if (kind === 'text') {
     const text = decodeText(bytes, file.truncated).trim().slice(0, 320);
     return text ? { text } : null;
-  }
-  if (kind === 'docx') {
-    const { docxThumbnail } = await import('./docx.js');
-    signal.throwIfAborted();
-    const thumb = docxThumbnail(bytes);
-    return thumb?.image ? imageThumbnail(thumb.image, 'image', signal) : thumb;
   }
   const { renderPdfThumbnail } = await import('./pdf-thumbnail.js');
   const image = await renderPdfThumbnail(bytes, signal);
