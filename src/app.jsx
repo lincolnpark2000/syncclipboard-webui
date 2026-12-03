@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowClockwise, ArrowDown, CaretDown, Cards, CheckCircle, ClipboardText, CloudCheck,
-  CloudSlash, Database, DeviceMobile, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon, Palette, Plus, Rows,
-  SignOut, SlidersHorizontal, Star, Sun, Tag, X,
+  CloudSlash, Database, DeviceMobile, FunnelSimple, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon,
+  Palette, PaperPlaneTilt, Plus, Rows, SignOut, Star, Sun, Tag, X,
 } from '@phosphor-icons/react';
 import { api, copyImage, copyText, json, recordKey, recordUrl, writeClipboardText } from './api.js';
 import { useHistory } from './history.js';
+import { imageSources } from './image-source.js';
 import {
   canPreviewRecord, Composer, dayLabel, Detail, displaySize, kinds, RecordCard, RecordOptions, recordDate, ShareAttachment,
 } from './records.jsx';
@@ -30,19 +31,26 @@ function MenuItem({ item, active, onChoose, compact, standalone }) {
   </button>;
 }
 
-function MobileNavigation({ view, onChoose }) {
+function MobileNavigation({ view, onChoose, onFilter, filterOpen, filtered, onCompose, online }) {
   return (
     <nav className="bottom-nav" aria-label="移动端导航">
       <div className="dock-tabs">
-        {['history', 'stars', 'settings'].map((item) =>
+        {['history', 'stars'].map((item) =>
           <MenuItem key={item} {...{ item, onChoose }} compact active={item === view} />)}
+        <button type="button" className={'nav-item' + (filtered ? ' active' : '')} onClick={onFilter}
+          aria-haspopup="dialog" aria-expanded={filterOpen}>
+          <FunnelSimple size={24} weight={filtered ? 'fill' : 'bold'} aria-hidden="true" /><span>筛选</span>
+        </button>
+        <button type="button" className="nav-item dock-compose" onClick={onCompose} disabled={!online} aria-label="发送剪贴板">
+          <PaperPlaneTilt size={24} weight="bold" aria-hidden="true" /><span>发送</span>
+        </button>
       </div>
       <MenuItem item="search" active={view === 'search'} onChoose={onChoose} compact standalone />
     </nav>
   );
 }
 
-function Topbar({ view, onChoose, onCompose, onRefresh, busy, online }) {
+function Topbar({ view, onChoose, onCompose, onFilter, filterOpen, filtered, onRefresh, busy, online }) {
   const { label, icon: ViewIcon } = views[view];
   return <header className="topbar">
     <div className="topbar-inner">
@@ -54,9 +62,15 @@ function Topbar({ view, onChoose, onCompose, onRefresh, busy, online }) {
       <div className="topbar-actions">
         {['history', 'stars'].includes(view) && <IconButton icon={ArrowClockwise} className={busy ? 'refresh spinning' : 'refresh'}
           label="刷新历史" onClick={onRefresh} disabled={busy} />}
+        {view !== 'settings' && <button type="button" className={'button neutral desktop-filter' + (filtered ? ' active' : '')}
+          onClick={onFilter} aria-haspopup="dialog" aria-expanded={filterOpen}>
+          <FunnelSimple size={17} weight={filtered ? 'fill' : 'bold'} aria-hidden="true" />筛选
+        </button>}
         <button className="button primary compose-button" aria-label="发送剪贴板" onClick={onCompose} disabled={!online}>
           <Plus size={18} weight="bold" /><span aria-hidden="true">发送</span>
         </button>
+        <IconButton icon={GearSix} className={'mobile-settings' + (view === 'settings' ? ' active' : '')}
+          label="设置" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => onChoose('settings')} />
       </div>
     </div>
   </header>;
@@ -73,37 +87,64 @@ function SearchField({ search, onSearch, inputRef }) {
   </div>;
 }
 
-function Filters({ type, onType, sort, onSort, tag, onTag, tagsEnabled }) {
-  const [advanced, setAdvanced] = useState(false);
-  return <section className="filters" aria-label="筛选记录">
-    <div className="filter-main">
-      <div className="segmented types" role="group" aria-label="筛选类型">
-        {['', 'Text', 'Image', 'File'].map((value) => {
-          const Icon = value && kinds[value].icon;
-          return <button type="button" className={type === value ? 'selected' : ''} aria-pressed={type === value}
-            onClick={() => onType(value)} key={value}>{Icon && <Icon size={16} />}{value ? kinds[value].label : '全部'}</button>;
-        })}
+const defaultFilters = { type: '', source: '', tag: '', sort: 'created' };
+
+function Filters({ initial, position, onClose, onApply, tagsEnabled }) {
+  const [draft, setDraft] = useState(initial);
+  function change(field, value) {
+    setDraft((current) => ({ ...current, [field]: value, ...(field === 'type' && value === 'Text' ? { source: '' } : {}) }));
+  }
+
+  return <Dialog title="筛选记录" panelClass="filter-dialog" onClose={onClose} style={position}>
+    <form className="filter-form" onSubmit={(event) => {
+      event.preventDefault();
+      onApply({ ...draft, tag: draft.tag.trim() });
+    }}>
+      <fieldset>
+        <legend>记录类型</legend>
+        <div className="segmented filter-choices">
+          {['', 'Text', 'Image', 'File'].map((value) => {
+            const Icon = value && kinds[value].icon;
+            return <button type="button" key={value} className={draft.type === value ? 'selected' : ''}
+              aria-pressed={draft.type === value} onClick={() => change('type', value)}>
+              {Icon && <Icon size={16} aria-hidden="true" />}{value ? kinds[value].label : '全部'}
+            </button>;
+          })}
+        </div>
+      </fieldset>
+      {draft.type !== 'Text' && <fieldset>
+        <legend>图片来源</legend>
+        <div className="segmented filter-choices">
+          {[{ value: '', label: '不限' }, ...imageSources].map(({ value, label }) =>
+            <button type="button" key={value} className={draft.source === value ? 'selected' : ''}
+              aria-pressed={draft.source === value} onClick={() => change('source', value)}>{label}</button>)}
+        </div>
+        <p className="muted filter-hint">依据原文件名和已有标签识别。</p>
+      </fieldset>}
+      <div className="filter-fields">
+        {tagsEnabled && <label>
+          <span>标签</span>
+          <span className="input-with-icon tag-field">
+            <Tag size={16} aria-hidden="true" />
+            <input placeholder="输入标签" maxLength={64} value={draft.tag} onChange={(event) => change('tag', event.target.value)} />
+          </span>
+        </label>}
+        <label>
+          <span>排序方式</span>
+          <span className="select-field">
+            <select value={draft.sort} onChange={(event) => change('sort', event.target.value)}>
+              <option value="created">最新创建</option><option value="accessed">最近使用</option>
+            </select>
+            <CaretDown size={14} aria-hidden="true" />
+          </span>
+        </label>
       </div>
-      <IconButton icon={SlidersHorizontal} className={'filter-toggle' + (advanced || tag || sort !== 'created' ? ' active' : '')}
-        label={advanced ? '隐藏筛选选项' : '显示筛选选项'} aria-expanded={advanced} aria-controls="advanced-filters"
-        onClick={() => setAdvanced(!advanced)} />
-    </div>
-    {advanced && <div id="advanced-filters" className="filter-secondary">
-      {tagsEnabled && <div className="input-with-icon tag-field">
-        <Tag size={16} />
-        <input aria-label="按标签筛选" placeholder="按标签筛选" maxLength={64} value={tag}
-          onChange={(event) => onTag(event.target.value)} />
-        {tag && <IconButton icon={X} size={16} label="清除标签筛选" onClick={() => onTag('')} />}
-      </div>}
-      <label className="select-field">
-        <span className="sr-only">排序方式</span>
-        <select value={sort} onChange={(event) => onSort(event.target.value)}>
-          <option value="created">最新创建</option><option value="accessed">最近使用</option>
-        </select>
-        <CaretDown size={14} />
-      </label>
-    </div>}
-  </section>;
+      <div className="button-row">
+        <button type="button" className="button quiet" onClick={() => setDraft(defaultFilters)}>重置</button>
+        <button type="submit" className="button primary">应用筛选</button>
+      </div>
+    </form>
+  </Dialog>;
 }
 
 function groupRecords(records, sort) {
@@ -150,7 +191,7 @@ function HistoryTail({ history }) {
   </div>;
 }
 
-function Timeline({ history, groups, view, sort, search, type, tag, onOpen, onCopy, onToggle, busy, layout, thumbnailQueue }) {
+function Timeline({ history, groups, view, sort, filtered, onOpen, onCopy, onToggle, busy, layout, thumbnailQueue }) {
   const { records, more, busy: loading, error, page } = history;
   const grid = 'record-grid record-grid-' + layout;
   if (loading && page === 0) {
@@ -165,7 +206,6 @@ function Timeline({ history, groups, view, sort, search, type, tag, onOpen, onCo
     </Empty>;
   }
   if (!records.length && !more) {
-    const filtered = search || type || tag;
     return <Empty title={filtered ? '没有找到记录' : view === 'stars' ? '还没有收藏' : '还没有剪贴板记录'}>
       {filtered ? '试试其他关键词或筛选条件。' : view === 'stars' ? '点击记录上的星标即可收藏。'
         : '从已连接的设备复制内容，或发送一条新记录。'}
@@ -196,9 +236,22 @@ const layoutOptions = [
   { value: 'detailed', label: '详细', icon: Cards, description: '封面预览、多行文字和快捷操作。' },
 ];
 const layoutStorageKey = 'syncclip.record-layout';
+const widthStorageKey = 'syncclip.content-width';
+const minContentWidth = 320;
+const maxContentWidth = 7680;
 
-function Settings({ session, stats, config, online, onSignOut, install, installed, recordLayout, onRecordLayout }) {
+function readContentWidth() {
+  try {
+    const value = Number(localStorage.getItem(widthStorageKey));
+    if (Number.isInteger(value) && value >= minContentWidth && value <= maxContentWidth) return value;
+  } catch { /* Storage can be disabled by the browser. */ }
+  return null;
+}
+
+function Settings({ session, stats, config, online, onSignOut, install, installed, recordLayout, onRecordLayout,
+  contentWidth, onContentWidth }) {
   const [appearance, setAppearance] = useState(() => document.documentElement.dataset.appearance ?? 'system');
+  const [widthInput, setWidthInput] = useState(() => String(contentWidth ?? ''));
   const number = (value) => value == null ? '—' : value.toLocaleString('zh-CN');
   return <div className="settings-grid">
     <section className="settings-card">
@@ -210,6 +263,23 @@ function Settings({ session, stats, config, online, onSignOut, install, installe
             window.dispatchEvent(new CustomEvent('syncclip:appearance', { detail: value }));
           }}><Icon size={17} />{label}</button>)}
       </div>
+      <form className="width-setting" onSubmit={(event) => {
+        event.preventDefault();
+        const width = widthInput === '' ? null : Number(widthInput);
+        onContentWidth(width);
+        setWidthInput(String(width ?? ''));
+      }}>
+        <label htmlFor="content-width">页面最大宽度</label>
+        <div className="width-controls">
+          <div className="input-with-icon width-field">
+            <input id="content-width" aria-describedby="width-hint" type="number" min={minContentWidth} max={maxContentWidth}
+              step="1" inputMode="numeric" value={widthInput} placeholder="全宽" onChange={(event) => setWidthInput(event.target.value)} />
+            <span aria-hidden="true">px</span>
+          </div>
+          <button type="submit" className="button neutral" disabled={widthInput === String(contentWidth ?? '')}>保存</button>
+        </div>
+        <p className="muted" id="width-hint">留空使用全宽。窗口更窄时自动适应。</p>
+      </form>
     </section>
     <section className="settings-card">
       <div className="settings-heading">
@@ -296,10 +366,11 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
     } catch { /* Storage can be disabled by the browser. */ }
     return 'compact';
   });
-  const [type, setType] = useState('');
+  const [contentWidth, setContentWidth] = useState(readContentWidth);
+  const [filters, setFilters] = useState(defaultFilters);
+  const [filterPosition, setFilterPosition] = useState(null);
+  const { type, source, tag, sort } = filters;
   const [search, setSearch] = useState('');
-  const [tag, setTag] = useState('');
-  const [sort, setSort] = useState('created');
   const [stats, setStats] = useState(null);
   const [detail, setDetail] = useState(null);
   const [pendingPreview, setPendingPreview] = useState(null);
@@ -310,14 +381,13 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
   const [browserOnline, setBrowserOnline] = useState(navigator.onLine);
   const [serverOnline, setServerOnline] = useState(true);
   useEffect(() => () => thumbnailQueue.dispose(), [thumbnailQueue]);
-  useEffect(() => { thumbnailQueue.setPaused(Boolean(detail || compose)); }, [thumbnailQueue, detail, compose]);
+  useEffect(() => { thumbnailQueue.setPaused(Boolean(detail || compose || filterPosition)); }, [thumbnailQueue, detail, compose, filterPosition]);
   const debounceSearch = useDebounce(search.trim());
-  const debounceTag = useDebounce(tag.trim());
   const install = useInstall();
   const activeSearch = view === 'search' && search.trim() ? debounceSearch : '';
-  const activeTag = tag.trim() ? debounceTag : '';
-  const enabled = view !== 'settings' && (view !== 'search' || Boolean(activeSearch || type || activeTag));
-  const history = useHistory({ view, enabled, type, search: activeSearch, sort, tag: activeTag });
+  const filtered = Boolean(type || source || tag);
+  const enabled = view !== 'settings' && (view !== 'search' || Boolean(activeSearch || filtered));
+  const history = useHistory({ view, enabled, type, search: activeSearch, sort, tag, source });
   const groups = useMemo(() => timelineGroups(history.records, sort), [history.records, sort]);
   const previewRecords = useMemo(() => groups.flatMap((group) => group.records).filter(canPreviewRecord), [groups]);
   const gallery = detail && ['detail', 'preview'].includes(detail.action) && canPreviewRecord(detail.record);
@@ -402,6 +472,15 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
     try { localStorage.setItem(layoutStorageKey, value); } catch { /* The current tab still applies the layout. */ }
   }
 
+  function chooseContentWidth(value) {
+    if (value !== null && (!Number.isInteger(value) || value < minContentWidth || value > maxContentWidth)) return;
+    setContentWidth(value);
+    try {
+      if (value === null) localStorage.removeItem(widthStorageKey);
+      else localStorage.setItem(widthStorageKey, String(value));
+    } catch { /* The current tab still applies the width. */ }
+  }
+
   const selectView = useCallback((item) => {
     if (item === view) {
       if (item === 'search') searchBox.current?.focus();
@@ -409,10 +488,24 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
       return;
     }
     setView(item);
-    setType('');
-    setTag('');
+    setFilters((current) => ({ ...defaultFilters, sort: current.sort }));
     window.scrollTo({ top: 0 });
   }, [view]);
+
+  function openFilters(event) {
+    const anchor = event.currentTarget.getBoundingClientRect();
+    setFilterPosition({
+      '--filter-top': Math.round(anchor.bottom + 8) + 'px',
+      '--filter-right': Math.max(12, Math.round(document.documentElement.clientWidth - anchor.right)) + 'px',
+    });
+    if (view === 'settings') selectView('history');
+  }
+
+  function applyFilters(values) {
+    setFilters(values);
+    setFilterPosition(null);
+    window.scrollTo({ top: 0 });
+  }
 
   useEffect(() => {
     function shortcut(event) {
@@ -440,7 +533,7 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
         if ('pinned' in changes) notify(updated.pinned ? '已置顶' : '已取消置顶');
         else if ('starred' in changes) notify(updated.starred ? '已收藏' : '已取消收藏');
         else notify('修改已保存');
-        if ((activeTag && changes.tags) || (activeSearch && changes.title)) history.refresh();
+        if (((tag || source) && changes.tags) || (activeSearch && changes.title)) history.refresh();
       }
     } finally {
       setPending((current) => {
@@ -499,22 +592,25 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
     }
   }
 
-  return <div className="app">
-    <MobileNavigation view={view} onChoose={selectView} />
+  const onCompose = () => setCompose(true);
+  const navActions = { view, online, onCompose, onChoose: selectView, onFilter: openFilters,
+    filterOpen: Boolean(filterPosition), filtered: filtered || sort !== 'created' };
+  return <div className="app" style={contentWidth ? { '--workspace-width': contentWidth + 'px' } : undefined}>
+    <MobileNavigation {...navActions} />
     <div className="workspace">
-      <Topbar {...{ view, online }} onChoose={selectView} onCompose={() => setCompose(true)} onRefresh={history.refresh} busy={history.busy} />
+      <Topbar {...navActions} onRefresh={history.refresh} busy={history.busy} />
       <main className="main-content" id="content">
         {!browserOnline && <Notice>网络已断开。重新联网后可刷新记录。</Notice>}
-        {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut, recordLayout }} {...install}
-          onRecordLayout={chooseRecordLayout} /> : <>
+        {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut, recordLayout, contentWidth }} {...install}
+          onRecordLayout={chooseRecordLayout} onContentWidth={chooseContentWidth} /> : <>
           {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
-          <Filters key={view} {...{ type, sort, tag }} tagsEnabled={session.capabilities.tags}
-            onType={setType} onSort={setSort} onTag={setTag} />
-          {enabled && <Timeline {...{ history, groups, view, sort, type, tag, onCopy, thumbnailQueue }} search={activeSearch} onToggle={toggleRecord}
+          {enabled && <Timeline {...{ history, groups, view, sort, onCopy, thumbnailQueue }} filtered={filtered || Boolean(activeSearch)} onToggle={toggleRecord}
             busy={pending} onOpen={openRecord} layout={view === 'history' ? recordLayout : 'compact'} />}
         </>}
       </main>
     </div>
+    {filterPosition && <Filters initial={filters} position={filterPosition} tagsEnabled={session.capabilities.tags}
+      onApply={applyFilters} onClose={() => setFilterPosition(null)} />}
     {detail?.action === 'options' && <RecordOptions key={recordKey(detail.record)} record={detail.record}
       capabilities={session.capabilities} onClose={() => setDetail(null)} onOpen={openRecord}
       onUpdate={update} onCopy={onCopy} onCopyLink={copyLink} />}

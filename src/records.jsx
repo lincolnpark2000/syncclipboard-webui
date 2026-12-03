@@ -6,6 +6,7 @@ import {
 } from '@phosphor-icons/react';
 import { api, json, recordKey, recordText, recordUrl, request } from './api.js';
 import { AttachmentPreview, attachmentFormat } from './attachment-preview.jsx';
+import { imageSource, imageSources } from './image-source.js';
 import { usePreviewNavigation } from './preview-navigation.js';
 import { RecordThumbnail } from './thumbnails.jsx';
 import { Dialog, IconButton, Notice } from './ui.jsx';
@@ -122,7 +123,9 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
   const coverContent = <>{thumbnail}<span className="cover-preview-action" aria-hidden="true">
     {isMedia ? <PlayCircle size={22} weight="bold" /> : <Eye size={21} weight="bold" />}{previewVerb}
   </span></>;
-  const visibleTags = record.tags.slice(0, detailed ? 3 : medium ? 2 : 1);
+  const source = imageSources.find(({ value }) => value === imageSource(record));
+  const otherTags = source?.badge ? record.tags.filter((tag) => tag !== source.label) : record.tags;
+  const visibleTags = otherTags.slice(0, detailed ? 3 : medium ? 2 : 1);
   function open() { onOpen(record, medium && format ? 'preview' : 'detail'); }
   return <article className={'record-card kind-' + color + (cover ? ' record-cover-card' : '')}>
     {cover && <button className="record-cover-link" type="button" aria-label={previewHeading}
@@ -138,9 +141,10 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
           {!shortcuts && record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
           {!shortcuts && record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
           {timestamp && <time dateTime={timestamp.toISOString()}>{timeFormatter.format(timestamp)}</time>}
+          {source?.badge && <span className={'record-source source-' + source.value}>{source.badge}</span>}
           {record.type !== 'Text' && <span>{[cover ? '' : extension || label, size].filter(Boolean).join(' · ')}</span>}
           {visibleTags.length > 0 && <span className="record-tag"><Tag size={12} />{visibleTags.join(' · ')}
-            {record.tags.length > visibleTags.length && ' +' + (record.tags.length - visibleTags.length)}</span>}
+            {otherTags.length > visibleTags.length && ' +' + (otherTags.length - visibleTags.length)}</span>}
         </div>
         {medium && preview && <p>{preview}</p>}
         {detailed && preview && <p className="record-expanded-text">{preview}</p>}

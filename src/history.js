@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, recordKey } from './api.js';
+import { imageSource } from './image-source.js';
 
 const fresh = { records: [], page: 0, more: true, error: '', busy: true, connection: null };
 
-export function useHistory({ view, enabled, type, search, sort, tag }) {
+export function useHistory({ view, enabled, type, search, sort, tag, source }) {
   const params = new URLSearchParams();
   if (type) params.set('type', type);
   if (search) params.set('q', search);
@@ -11,7 +12,7 @@ export function useHistory({ view, enabled, type, search, sort, tag }) {
   if (tag) params.set('tag', tag);
   if (view === 'stars') params.set('starred', 'true');
   const query = params.toString();
-  const key = view + '?' + query;
+  const key = view + '/' + source + '?' + query;
 
   const [snapshot, setSnapshot] = useState({ ...fresh, key: '' });
   const current = useRef(null);
@@ -25,11 +26,11 @@ export function useHistory({ view, enabled, type, search, sort, tag }) {
       let page = from;
       let result;
       let matches;
-      // The upstream returns deletion markers on the same pages as active records.
+      // Deleted records and local source filtering can leave a server page empty.
       // Skip empty batches without blocking the interface on a very large history.
       do {
         result = await api('/api/history?' + query + '&page=' + page, { signal: task.signal });
-        matches = result.records.filter((record) => !record.deleted);
+        matches = result.records.filter((record) => !record.deleted && (!source || imageSource(record) === source));
         if (matches.length || !result.more || page >= from + 3) break;
         page++;
       } while (!task.signal.aborted);
@@ -54,7 +55,7 @@ export function useHistory({ view, enabled, type, search, sort, tag }) {
     } finally {
       if (current.current === task) current.current = null;
     }
-  }, [key, query]);
+  }, [key, query, source]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -76,7 +77,8 @@ export function useHistory({ view, enabled, type, search, sort, tag }) {
     replace: (updated) => setSnapshot((value) => ({
       ...value,
       records: value.records.map((record) => recordKey(record) === recordKey(updated) ? updated : record)
-        .filter((record) => !record.deleted && (view !== 'stars' || record.starred)),
+        .filter((record) => !record.deleted && (view !== 'stars' || record.starred)
+          && (!source || imageSource(record) === source)),
     })),
   };
 }
