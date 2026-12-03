@@ -98,7 +98,8 @@ function copyLabel(record) {
 const thumbnailIcons = { image: Image, video: FileVideo, pdf: FilePdf, docx: FileText, text: FileText, audio: Waveform, group: FileArchive };
 
 export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layout, thumbnailQueue }) {
-  const detailed = layout === 'detailed';
+  const waterfall = layout === 'waterfall';
+  const detailed = layout === 'detailed' || waterfall;
   const medium = layout === 'medium';
   const shortcuts = detailed || medium;
   const { label, icon: KindIcon, color } = kinds[record.type];
@@ -141,7 +142,9 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
         <div className="record-meta">
           {!shortcuts && record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
           {!shortcuts && record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
-          {timestamp && <time dateTime={timestamp.toISOString()}>{timeFormatter.format(timestamp)}</time>}
+          {timestamp && <time dateTime={timestamp.toISOString()}>
+            {waterfall && dateFormatter.format(timestamp) + ' '}{timeFormatter.format(timestamp)}
+          </time>}
           {source?.badge && <span className={'record-source source-' + source.value}>{source.badge}</span>}
           {record.type !== 'Text' && <span>{[cover ? '' : extension || label, size].filter(Boolean).join(' · ')}</span>}
           {visibleTags.length > 0 && <span className="record-tag"><Tag size={12} />{visibleTags.join(' · ')}

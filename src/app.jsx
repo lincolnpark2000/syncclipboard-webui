@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  ArrowClockwise, ArrowDown, CaretDown, Cards, CheckCircle, ClipboardText, CloudCheck,
+  ArrowClockwise, ArrowDown, ArrowsOut, CaretDown, Cards, CheckCircle, ClipboardText, CloudCheck,
   CloudSlash, Database, DeviceMobile, FunnelSimple, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon,
-  Palette, PaperPlaneTilt, Plus, Rows, SignOut, Star, Sun, Tag, X,
+  Palette, PaperPlaneTilt, Plus, Rows, SignOut, SquaresFour, Star, Sun, Tag, X,
 } from '@phosphor-icons/react';
 import { api, copyImage, copyText, json, recordKey, recordUrl, writeClipboardText } from './api.js';
 import { attachmentFormat } from './attachment-preview.jsx';
 import { useHistory } from './history.js';
 import { imageSources } from './image-source.js';
+import { Masonry } from './masonry.jsx';
 import {
   canPreviewRecord, Composer, dayLabel, Detail, displaySize, kinds, RecordCard, RecordOptions, recordDate, ShareAttachment,
 } from './records.jsx';
@@ -195,7 +196,8 @@ function HistoryTail({ history }) {
 
 function Timeline({ history, groups, view, sort, filtered, onOpen, onCopy, onToggle, busy, layout, thumbnailQueue }) {
   const { records, more, busy: loading, error, page } = history;
-  const grid = 'record-grid record-grid-' + layout;
+  const waterfall = layout === 'waterfall';
+  const grid = 'record-grid record-grid-' + layout + (waterfall ? ' record-grid-detailed' : '');
   if (loading && page === 0) {
     return <div role="status" className="timeline-loading">
       <span className="sr-only">正在读取历史…</span>
@@ -213,13 +215,16 @@ function Timeline({ history, groups, view, sort, filtered, onOpen, onCopy, onTog
         : '从已连接的设备复制内容，或发送一条新记录。'}
     </Empty>;
   }
+  function card(record) {
+    const key = recordKey(record);
+    return <RecordCard key={key} {...{ record, sort, onOpen, onCopy, onToggle, layout, thumbnailQueue }} busy={busy?.has(key)} />;
+  }
   return <div className="timeline">
-    {groups.map(({ label, date, records: items }) => <section key={label ?? date?.toDateString() ?? 'unknown'} className="day">
+    {waterfall ? <Masonry className={grid}>
+      {groups.flatMap((group) => group.records).map((record) => <div className="waterfall-item" key={recordKey(record)}>{card(record)}</div>)}
+    </Masonry> : groups.map(({ label, date, records: items }) => <section key={label ?? date?.toDateString() ?? 'unknown'} className="day">
       <header className="day-heading"><h2>{label ?? dayLabel(date)}</h2></header>
-      <div className={grid}>
-        {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onCopy, onToggle, layout, thumbnailQueue }}
-          busy={busy?.has(recordKey(record))} />)}
-      </div>
+      <div className={grid}>{items.map(card)}</div>
     </section>)}
     {error && <Notice>{error}</Notice>}
     {more && <HistoryTail history={history} />}
@@ -236,9 +241,12 @@ const layoutOptions = [
   { value: 'compact', label: '紧凑', icon: ListDashes, description: '小缩略图和单行摘要，一屏浏览更多记录。' },
   { value: 'medium', label: '适中', icon: Rows, description: '左侧缩略图适度放大，右侧显示信息和快捷操作。' },
   { value: 'detailed', label: '详细', icon: Cards, description: '封面预览、多行文字和快捷操作。' },
+  { value: 'waterfall', label: '瀑布流', icon: SquaresFour, description: '混排所有记录，卡片随内容调整高度，滚动继续加载。' },
 ];
 const layoutStorageKey = 'syncclip.record-layout';
 const widthStorageKey = 'syncclip.content-width';
+const fullWidthStorageKey = 'syncclip.full-width';
+const defaultContentWidth = 1440;
 const minContentWidth = 320;
 const maxContentWidth = 7680;
 
@@ -247,13 +255,13 @@ function readContentWidth() {
     const value = Number(localStorage.getItem(widthStorageKey));
     if (Number.isInteger(value) && value >= minContentWidth && value <= maxContentWidth) return value;
   } catch { /* Storage can be disabled by the browser. */ }
-  return null;
+  return defaultContentWidth;
 }
 
 function Settings({ session, stats, config, online, onSignOut, install, installed, recordLayout, onRecordLayout,
-  contentWidth, onContentWidth }) {
+  contentWidth, onContentWidth, fullWidth, onFullWidth }) {
   const [appearance, setAppearance] = useState(() => document.documentElement.dataset.appearance ?? 'system');
-  const [widthInput, setWidthInput] = useState(() => String(contentWidth ?? ''));
+  const [widthInput, setWidthInput] = useState(() => String(contentWidth));
   const number = (value) => value == null ? '—' : value.toLocaleString('zh-CN');
   return <div className="settings-grid">
     <section className="settings-card">
@@ -267,27 +275,29 @@ function Settings({ session, stats, config, online, onSignOut, install, installe
       </div>
       <form className="width-setting" onSubmit={(event) => {
         event.preventDefault();
-        const width = widthInput === '' ? null : Number(widthInput);
+        const width = widthInput === '' ? defaultContentWidth : Number(widthInput);
         onContentWidth(width);
-        setWidthInput(String(width ?? ''));
+        setWidthInput(String(width));
       }}>
         <label htmlFor="content-width">页面最大宽度</label>
         <div className="width-controls">
           <div className="input-with-icon width-field">
             <input id="content-width" aria-describedby="width-hint" type="number" min={minContentWidth} max={maxContentWidth}
-              step="1" inputMode="numeric" value={widthInput} placeholder="全宽" onChange={(event) => setWidthInput(event.target.value)} />
+              step="1" inputMode="numeric" value={widthInput} placeholder={String(defaultContentWidth)} onChange={(event) => setWidthInput(event.target.value)} />
             <span aria-hidden="true">px</span>
           </div>
-          <button type="submit" className="button neutral" disabled={widthInput === String(contentWidth ?? '')}>保存</button>
+          <button type="submit" className="button neutral" disabled={widthInput === String(contentWidth)}>保存</button>
+          <button type="button" className={'button neutral width-full-toggle' + (fullWidth ? ' active' : '')}
+            aria-pressed={fullWidth} onClick={() => onFullWidth(!fullWidth)}><ArrowsOut size={16} />全屏</button>
         </div>
-        <p className="muted" id="width-hint">留空使用全宽。窗口更窄时自动适应。</p>
+        <p className="muted" id="width-hint">默认 1440 px，窗口更窄时自动适应。</p>
       </form>
     </section>
-    <section className="settings-card">
+    <section className="settings-card settings-layout">
       <div className="settings-heading">
         <span className="setting-icon kind-blue"><Cards size={20} weight="duotone" /></span><h2>首页记录</h2>
       </div>
-      <div className="segmented theme-options" role="group" aria-label="首页记录布局">
+      <div className="segmented theme-options layout-options" role="group" aria-label="首页记录布局">
         {layoutOptions.map(({ value, label, icon: Icon }) => <button type="button" key={value}
           className={recordLayout === value ? 'selected' : ''} aria-pressed={recordLayout === value}
           onClick={() => onRecordLayout(value)}><Icon size={17} />{label}</button>)}
@@ -369,6 +379,10 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
     return 'compact';
   });
   const [contentWidth, setContentWidth] = useState(readContentWidth);
+  const [fullWidth, setFullWidth] = useState(() => {
+    try { return localStorage.getItem(fullWidthStorageKey) === 'true'; }
+    catch { return false; }
+  });
   const [filters, setFilters] = useState(defaultFilters);
   const [filterPosition, setFilterPosition] = useState(null);
   const { type, source, tag, sort } = filters;
@@ -478,13 +492,18 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
     try { localStorage.setItem(layoutStorageKey, value); } catch { /* The current tab still applies the layout. */ }
   }
 
+  function chooseFullWidth(value) {
+    setFullWidth(value);
+    try { localStorage.setItem(fullWidthStorageKey, String(value)); }
+    catch { /* The current tab still applies the choice. */ }
+  }
+
   function chooseContentWidth(value) {
-    if (value !== null && (!Number.isInteger(value) || value < minContentWidth || value > maxContentWidth)) return;
+    if (!Number.isInteger(value) || value < minContentWidth || value > maxContentWidth) return;
     setContentWidth(value);
-    try {
-      if (value === null) localStorage.removeItem(widthStorageKey);
-      else localStorage.setItem(widthStorageKey, String(value));
-    } catch { /* The current tab still applies the width. */ }
+    if (fullWidth) chooseFullWidth(false);
+    try { localStorage.setItem(widthStorageKey, String(value)); }
+    catch { /* The current tab still applies the width. */ }
   }
 
   const selectView = useCallback((item) => {
@@ -601,14 +620,14 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
   const onCompose = () => setCompose(true);
   const navActions = { view, online, onCompose, onChoose: selectView, onFilter: openFilters,
     filterOpen: Boolean(filterPosition), filtered: filtered || sort !== 'created' };
-  return <div className="app" style={contentWidth ? { '--workspace-width': contentWidth + 'px' } : undefined}>
+  return <div className="app" style={fullWidth ? undefined : { '--workspace-width': contentWidth + 'px' }}>
     <MobileNavigation {...navActions} />
     <div className="workspace">
       <Topbar {...navActions} onRefresh={history.refresh} busy={history.busy} />
       <main className="main-content" id="content">
         {!browserOnline && <Notice>网络已断开。重新联网后可刷新记录。</Notice>}
-        {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut, recordLayout, contentWidth }} {...install}
-          onRecordLayout={chooseRecordLayout} onContentWidth={chooseContentWidth} /> : <>
+        {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut, recordLayout, contentWidth, fullWidth }} {...install}
+          onRecordLayout={chooseRecordLayout} onContentWidth={chooseContentWidth} onFullWidth={chooseFullWidth} /> : <>
           {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
           {enabled && <Timeline {...{ history, groups, view, sort, onCopy, thumbnailQueue }} filtered={filtered || Boolean(activeSearch)} onToggle={toggleRecord}
             busy={pending} onOpen={openRecord} layout={cardLayout} />}
