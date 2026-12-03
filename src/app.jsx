@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ArrowClockwise, ArrowDown, CaretDown, Cards, CheckCircle, ClipboardText, CloudCheck,
   CloudSlash, Database, DeviceMobile, FunnelSimple, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon,
   Palette, PaperPlaneTilt, Plus, Rows, SignOut, Star, Sun, Tag, X,
 } from '@phosphor-icons/react';
 import { api, copyImage, copyText, json, recordKey, recordUrl, writeClipboardText } from './api.js';
+import { attachmentFormat } from './attachment-preview.jsx';
 import { useHistory } from './history.js';
 import { imageSources } from './image-source.js';
 import {
@@ -385,12 +387,13 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
   const debounceSearch = useDebounce(search.trim());
   const install = useInstall();
   const activeSearch = view === 'search' && search.trim() ? debounceSearch : '';
+  const cardLayout = view === 'history' ? recordLayout : 'compact';
   const filtered = Boolean(type || source || tag);
   const enabled = view !== 'settings' && (view !== 'search' || Boolean(activeSearch || filtered));
   const history = useHistory({ view, enabled, type, search: activeSearch, sort, tag, source });
   const groups = useMemo(() => timelineGroups(history.records, sort), [history.records, sort]);
   const previewRecords = useMemo(() => groups.flatMap((group) => group.records).filter(canPreviewRecord), [groups]);
-  const gallery = detail && ['detail', 'preview'].includes(detail.action) && canPreviewRecord(detail.record);
+  const gallery = detail && ['detail', 'preview', 'play'].includes(detail.action) && canPreviewRecord(detail.record);
   const galleryKey = gallery ? recordKey(detail.record) : null;
   const previewIndex = galleryKey ? previewRecords.findIndex((record) => recordKey(record) === galleryKey) : -1;
   const online = browserOnline && serverOnline;
@@ -452,7 +455,10 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
   }
 
   function openRecord(record, action = 'detail') {
-    setDetail({ record, action });
+    // Mount the player before the card's click handler returns so play() can use the gesture.
+    if (action === 'detail' && cardLayout === 'compact' && attachmentFormat(record)?.kind === 'video') {
+      flushSync(() => setDetail({ record, action: 'play' }));
+    } else setDetail({ record, action });
   }
 
   function stepPreview(direction) {
@@ -605,7 +611,7 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
           onRecordLayout={chooseRecordLayout} onContentWidth={chooseContentWidth} /> : <>
           {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
           {enabled && <Timeline {...{ history, groups, view, sort, onCopy, thumbnailQueue }} filtered={filtered || Boolean(activeSearch)} onToggle={toggleRecord}
-            busy={pending} onOpen={openRecord} layout={view === 'history' ? recordLayout : 'compact'} />}
+            busy={pending} onOpen={openRecord} layout={cardLayout} />}
         </>}
       </main>
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Eye, PlayCircle } from '@phosphor-icons/react';
 import { filePreviewFormat, groupPreviewFormat } from '../server/preview-formats.mjs';
 import { recordUrl, request } from './api.js';
@@ -66,12 +66,21 @@ async function loadPlaybackFallback(url, size, signal) {
   throw new Error('当前浏览器无法播放此附件，可以下载后查看。');
 }
 
-function MediaPlayback({ kind, url, size, cacheScope }) {
+function MediaPlayback({ kind, url, size, cacheScope, autoPlay }) {
   const [fallback, setFallback] = useState(false);
   const [localUrl, setLocalUrl] = useState('');
   const [error, setError] = useState('');
+  const player = useRef(null);
   const failure = '当前浏览器无法播放此附件，可以下载后查看。';
   const streamingUrl = cacheScope ? url + '?playback=' + cacheScope : url;
+  const src = localUrl || streamingUrl;
+
+  useLayoutEffect(() => {
+    if (!autoPlay || !player.current) return;
+    const media = player.current;
+    media.play().catch(() => {});
+    return () => media.pause();
+  }, [autoPlay, src]);
 
   useEffect(() => {
     if (!fallback) return;
@@ -97,9 +106,8 @@ function MediaPlayback({ kind, url, size, cacheScope }) {
 
   if (error) return <Notice>{error}</Notice>;
   if (fallback && !localUrl) return <p className="muted" role="status">正在准备兼容播放…</p>;
-  const src = localUrl || streamingUrl;
   const props = { crossOrigin: 'anonymous', src, controls: true, preload: 'metadata', onError: onMediaError };
-  return kind === 'video' ? <video {...props} className="attachment-video" playsInline /> : <audio {...props} />;
+  return kind === 'video' ? <video {...props} ref={player} className="attachment-video" playsInline /> : <audio {...props} />;
 }
 
 function WordDocument({ blocks, truncated }) {
@@ -120,7 +128,7 @@ function WordDocument({ blocks, truncated }) {
   </>;
 }
 
-export function AttachmentPreview({ record, startOpen = false, cacheScope }) {
+export function AttachmentPreview({ record, startOpen = false, cacheScope, autoPlay = false }) {
   const kind = attachmentFormat(record)?.kind;
   const media = kind === 'audio' || kind === 'video';
   const [open, setOpen] = useState(startOpen);
@@ -158,7 +166,7 @@ export function AttachmentPreview({ record, startOpen = false, cacheScope }) {
     </button>
   </div>;
   return <section className="attachment-preview" aria-label="附件预览">
-    {media && <MediaPlayback {...{ kind, url, cacheScope }} size={record.size} />}
+    {media && <MediaPlayback {...{ kind, url, cacheScope, autoPlay }} size={record.size} />}
     {error && <Notice>{error}</Notice>}
     {kind === 'image' && !error && <div className="detail-image">
       <img src={url} alt={record.text} decoding="async" onError={() => setError('无法预览此图片，可以下载查看。')} />

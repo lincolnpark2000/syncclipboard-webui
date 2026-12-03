@@ -108,9 +108,10 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
   const size = record.type === 'Text' ? '' : displaySize(record.size);
   const labelForCopy = copyLabel(record);
   const hasImage = record.type === 'Image' && record.hasData;
-  const format = shortcuts && attachmentFormat(record);
-  const thumbKind = hasImage ? 'image' : format?.kind;
-  const isMedia = format?.kind === 'video' || format?.kind === 'audio';
+  const format = attachmentFormat(record);
+  const isVideo = format?.kind === 'video';
+  const thumbKind = hasImage ? 'image' : (shortcuts || isVideo ? format?.kind : undefined);
+  const isMedia = isVideo || format?.kind === 'audio';
   const canDownload = record.type !== 'Text' && record.hasData;
   const canReadFullText = detailed && record.type === 'Text'
     && (record.hasData || preview.length > 150 || preview.split('\n').length > 5);
@@ -346,7 +347,8 @@ function DetailContent({
   const [tags, setTags] = useState(record.tags.join('，'));
   const kind = kinds[record.type];
   const time = recordDate(record);
-  const showPreview = initialAction === 'detail' || initialAction === 'preview';
+  const autoPlay = initialAction === 'play';
+  const showPreview = initialAction === 'detail' || initialAction === 'preview' || autoPlay;
 
   useEffect(() => {
     if (!showPreview || record.type !== 'Text' || !record.hasData || record.deleted) return;
@@ -393,7 +395,8 @@ function DetailContent({
       </>}
       {showPreview && record.type === 'Image' && !record.deleted && <div className="detail-image"><Thumbnail record={record} /></div>}
       {showPreview && !['Text', 'Image'].includes(record.type) && <FilePreview record={record} />}
-      {showPreview && <AttachmentPreview record={record} cacheScope={cacheScope} startOpen={initialAction === 'preview'} />}
+      {showPreview && <AttachmentPreview record={record} cacheScope={cacheScope} autoPlay={autoPlay}
+        startOpen={initialAction === 'preview' || autoPlay} />}
       {showPreview && record.type === 'Group' && <ul className="group-files" aria-label="文件组内容">
         {groupFiles(record).map((name, index) => <li key={index}><FileIcon size={16} />{name}</li>)}
       </ul>}
