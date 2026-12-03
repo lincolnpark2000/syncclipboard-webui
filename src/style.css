@@ -508,7 +508,7 @@ h3 { font-size: 15px; }
   width: var(--masonry-column-width);
 }
 .record-grid-waterfall[data-masonry-ready] > .waterfall-item:not([style]) { visibility: hidden; }
-.record-grid-waterfall .record-open { min-height: 0; }
+.record-grid-waterfall .record-cover-card > .record-open { min-height: 32px; padding: 7px 10px; }
 .record-grid.record-grid-waterfall .record-open > .record-visual { width: 34px; height: 34px; align-self: flex-start; }
 .record-grid-waterfall .record-cover:has(> img) { aspect-ratio: auto; max-height: none; }
 .record-grid-waterfall .record-cover > img {
@@ -517,78 +517,74 @@ h3 { font-size: 15px; }
   min-height: 90px;
   max-height: min(380px, calc(var(--masonry-column-width, 230px) * 1.5));
 }
-.record-grid-waterfall .record-card { container-type: inline-size; }
-.record-cover-tools, .waterfall-plain { position: relative; }
-.record-cover-tools { flex: none; width: 100%; }
-.record-grid-waterfall .waterfall-actions {
+.record-grid-waterfall .record-card { position: relative; container-type: inline-size; }
+.record-grid-waterfall .waterfall-plain .record-open { min-height: 80px; align-items: flex-start; }
+.record-grid-waterfall .waterfall-file.waterfall-plain .record-open {
+  min-height: 106px;
+  padding-top: 34px;
+  align-items: center;
+}
+.record-grid-waterfall .waterfall-file.waterfall-plain .record-visual { align-self: center; }
+.waterfall-controls {
   position: absolute;
-  inset: 6px 6px auto auto;
-  z-index: 3;
-  gap: 0;
-  padding: 0 1px;
-  margin: 0;
-  border: 1px solid #fff3;
-  border-radius: 999px;
-  background: #111a2bdc;
+  inset: auto 6px 6px;
+  z-index: 2;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--card-shadow);
+  opacity: 0;
+  visibility: hidden;
   pointer-events: none;
+  transition: opacity .14s ease;
+}
+.waterfall-filename {
+  margin: 0;
+  padding: 5px 6px 2px;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.record-grid-waterfall .waterfall-actions {
+  display: flex;
+  justify-content: stretch;
+  gap: 2px;
+  padding: 0;
+  margin: 0;
+  border: 0;
 }
 .record-grid-waterfall .waterfall-actions .icon-button {
-  display: none;
-  flex: none;
-  width: 29px;
-  height: 27px;
+  display: inline-flex;
+  flex: 1 1 0;
+  width: auto;
+  height: 39px;
   min-width: 0;
   margin: 0;
-  padding: 3px;
+  padding: 2px 0;
   flex-direction: column;
   gap: 2px;
   background: transparent;
-  color: #f2f5fc;
-  border-radius: 999px;
+  color: var(--text);
+  border-radius: 8px;
 }
-.record-grid-waterfall .waterfall-actions .icon-button > svg { width: 15px; height: 15px; }
-.record-grid-waterfall .waterfall-actions .icon-caption { display: none; font-size: 11px; line-height: 1.1; font-weight: 600; }
-.record-grid-waterfall .waterfall-actions .icon-button:active:not(:disabled) { background: #fff3; }
+.record-grid-waterfall .waterfall-actions .icon-button > svg { width: 17px; height: 17px; }
+.record-grid-waterfall .waterfall-actions .icon-caption { display: block; font-size: 11px; line-height: 1.1; font-weight: 600; }
+.record-grid-waterfall .waterfall-actions .icon-button:is(:hover, :active):not(:disabled) { background: var(--input); border-color: transparent; }
+.record-grid-waterfall .waterfall-actions .record-action-copy { color: var(--accent); }
 .record-grid-waterfall .waterfall-actions .record-action-download { color: var(--blue-tone); }
 .record-grid-waterfall .waterfall-actions .icon-button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .record-grid-waterfall .waterfall-actions .record-action-star[aria-pressed="true"] { color: var(--star); background: var(--input); }
-.record-grid-waterfall .waterfall-actions :is(.record-action-copy, .record-action-more) { display: inline-flex; pointer-events: auto; }
-.record-grid-waterfall .waterfall-plain .record-open { position: relative; padding-block-start: 46px; }
-.record-grid.record-grid-waterfall .waterfall-plain .record-open > .record-visual { position: absolute; inset: 8px auto auto 10px; }
+.record-card:is([data-actions-open], :has(:focus-visible)) > .waterfall-controls { opacity: 1; visibility: visible; }
+.record-card:is([data-actions-open], :has(:focus-visible)) .waterfall-actions .icon-button { pointer-events: auto; }
 @media (hover: hover) and (pointer: fine) {
-  .record-grid-waterfall .waterfall-plain .record-open { min-height: 104px; padding-block-start: 10px; align-items: flex-start; }
-  .record-grid.record-grid-waterfall .waterfall-plain .record-open > .record-visual { position: relative; inset: auto; }
-  .record-grid-waterfall .waterfall-actions {
-    inset: auto 6px 6px;
-    gap: 3px;
-    padding: 2px;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--panel) 96%, transparent);
-    box-shadow: 0 2px 8px #13182928;
-    opacity: 0;
-    transition: opacity .14s ease;
-  }
-  .record-grid-waterfall .waterfall-actions .icon-button {
-    display: inline-flex;
-    flex: 1 1 0;
-    width: auto;
-    height: 39px;
-    min-width: 0;
-    border-radius: 8px;
-    color: var(--text);
-    pointer-events: none;
-  }
-  .record-grid-waterfall .waterfall-actions .icon-button > svg { width: 17px; height: 17px; }
-  .record-grid-waterfall .waterfall-actions .icon-button:hover:not(:disabled) { background: var(--input); border-color: transparent; }
-  .record-grid-waterfall .waterfall-actions .record-action-copy { color: var(--accent); }
-  .record-grid-waterfall .waterfall-actions .record-action-download { color: var(--blue-tone); }
-  .record-grid-waterfall .waterfall-actions .icon-caption { display: block; }
-  :is(.record-cover-tools, .waterfall-plain):is(:hover, :has(:focus-visible)) > .waterfall-actions { opacity: 1; }
-  :is(.record-cover-tools, .waterfall-plain):is(:hover, :has(:focus-visible)) > .waterfall-actions .icon-button { pointer-events: auto; }
-  @container (min-width: 282px) {
-    .record-grid-waterfall .waterfall-actions .icon-button { flex-direction: row; gap: 4px; }
-  }
+  .record-card:hover > .waterfall-controls { opacity: 1; visibility: visible; }
+  .record-card:hover .waterfall-actions .icon-button { pointer-events: auto; }
+}
+@container (min-width: 282px) {
+  .record-grid-waterfall .waterfall-actions .icon-button { flex-direction: row; gap: 4px; }
 }
 .record-cover-badge, .record-cover-duration {
   position: absolute;
@@ -600,6 +596,11 @@ h3 { font-size: 15px; }
   color: #f2f5fc;
   font-size: 11px;
   font-weight: 650;
+}
+.record-cover-badge {
+  border: 1px solid var(--dock-active-edge);
+  background: var(--dock-active);
+  color: var(--dock-active-ink);
 }
 .record-cover-duration { inset: auto 8px 8px auto; font-variant-numeric: tabular-nums; }
 .cover-preview-action {

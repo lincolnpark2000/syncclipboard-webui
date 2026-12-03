@@ -59,6 +59,10 @@ function groupFiles(record) {
   return record.text.split(/\r\n|\r|\n/).filter(Boolean);
 }
 
+function fileExtension(filename) {
+  return /\.([a-z\d]{1,12})$/i.exec(filename.trim())?.[1].toUpperCase() ?? '';
+}
+
 function textPreview(record, detailed) {
   const text = record.text.trim();
   const firstLine = text.split(/\r?\n/, 1)[0];
@@ -76,13 +80,13 @@ function Thumbnail({ record }) {
 }
 
 function FilePreview({ record }) {
-  const extension = record.text.match(/\.([a-z\d]{1,12})$/i)?.[1]?.toLowerCase();
+  const extension = fileExtension(record.text).toLowerCase();
   const Symbol = record.type === 'Group' || ['zip', '7z', 'rar', 'gz'].includes(extension) ? FileArchive
     : extension === 'pdf' ? FilePdf : ['json', 'js', 'py', 'html', 'css', 'yaml', 'yml'].includes(extension) ? FileCode : FileText;
   return <div className="file-preview">
     <div className="file-symbol"><Symbol size={29} weight="duotone" /></div>
     <div>
-      <strong>{record.type === 'Group' ? '文件组压缩包' : (extension?.toUpperCase() ?? '文件')}</strong>
+      <strong>{record.type === 'Group' ? '文件组压缩包' : (extension.toUpperCase() || '文件')}</strong>
       <span>{displaySize(record.size) || '大小未知'}</span>
     </div>
   </div>;
@@ -95,8 +99,12 @@ function copyLabel(record) {
 }
 
 const thumbnailIcons = { image: Image, video: FileVideo, pdf: FilePdf, docx: FileText, text: FileText, audio: Waveform };
+const hoverPointer = '(hover: hover) and (pointer: fine)';
 
 export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layout, thumbnailQueue }) {
+  const cardRef = useRef(null);
+  const pointer = useRef('');
+  const [touchActions, setTouchActions] = useState(false);
   const waterfall = layout === 'waterfall';
   const detailed = layout === 'detailed' || waterfall;
   const medium = layout === 'medium';
@@ -116,23 +124,49 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
   const canDownload = record.type !== 'Text' && record.hasData;
   const canReadFullText = detailed && record.type === 'Text'
     && (record.hasData || preview.length > 150 || preview.split('\n').length > 5);
-  const extension = shortcuts && record.type === 'File' ? /\.([a-z\d]{1,12})$/i.exec(record.text.trim())?.[1].toUpperCase() : '';
+  const extension = shortcuts && ['File', 'Image'].includes(record.type) ? fileExtension(record.text) : '';
+  const waterfallFile = waterfall && record.type !== 'Text';
+  const badge = waterfallFile ? (group ? 'ZIP' : extension) : extension || label;
   const cover = detailed && Boolean(thumbKind);
-  const overCover = waterfall && cover;
   const thumbnail = <RecordThumbnail record={record} kind={thumbKind} icon={thumbnailIcons[thumbKind] ?? KindIcon}
-    queue={thumbnailQueue} cover={cover} badge={extension || label} groupNames={group ? groupFiles(record) : undefined} />;
+    queue={thumbnailQueue} cover={cover} badge={badge} groupNames={group ? groupFiles(record) : undefined} />;
   const previewVerb = hasImage ? '查看原图' : '预览';
   const previewHeading = previewVerb + ' ' + title;
   const coverContent = <>{thumbnail}
-    {!overCover && <span className="cover-preview-action" aria-hidden="true">
+    {!waterfall && <span className="cover-preview-action" aria-hidden="true">
       {isMedia ? <PlayCircle size={22} weight="bold" /> : <Eye size={21} weight="bold" />}{previewVerb}
     </span>}
   </>;
   const visibleTags = record.tags.slice(0, detailed ? 3 : medium ? 2 : 1);
-  function open() { onOpen(record, medium && format ? 'preview' : 'detail'); }
+
+  useEffect(() => {
+    if (!touchActions) return;
+    function dismissOnOutsideTap(event) {
+      if (!cardRef.current?.contains(event.target)) setTouchActions(false);
+    }
+    function dismissOnEscape(event) {
+      if (event.key === 'Escape' && !document.querySelector('dialog[open]')) setTouchActions(false);
+    }
+    document.addEventListener('pointerdown', dismissOnOutsideTap, true);
+    document.addEventListener('keydown', dismissOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOnOutsideTap, true);
+      document.removeEventListener('keydown', dismissOnEscape);
+    };
+  }, [touchActions]);
+
+  function openFromCard(event, action) {
+    if (waterfall && !touchActions && event.detail > 0
+      && (pointer.current === 'touch' || !matchMedia(hoverPointer).matches)) {
+      setTouchActions(true);
+      return;
+    }
+    onOpen(record, action);
+  }
+  function open(event) { openFromCard(event, medium && format ? 'preview' : 'detail'); }
   const coverButton = <button className="record-cover-link" type="button" aria-label={previewHeading}
-    onClick={() => onOpen(record, 'preview')}>{coverContent}</button>;
-  const actions = <div className={'record-actions' + (waterfall ? ' waterfall-actions' : '') + (overCover ? ' cover-actions' : '')}
+    onClick={(event) => openFromCard(event, 'preview')}>{coverContent}</button>;
+  const actions = <div className={'record-actions' + (waterfall ? ' waterfall-actions' : '')}
     role="group" aria-label="记录快捷操作">
     {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' && !waterfall ? LinkSimple : Copy} size={19} weight={shortcuts ? 'bold' : 'regular'}
       className="record-action-copy" label={labelForCopy}
@@ -151,14 +185,18 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
     <IconButton icon={DotsThree} className="record-action-more" caption={waterfall ? '更多' : undefined} size={23} weight={shortcuts ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
       onClick={() => onOpen(record, 'options')} disabled={busy} />
   </div>;
-  return <article className={'record-card kind-' + color + (cover ? ' record-cover-card' : '') + (waterfall && !cover ? ' waterfall-plain' : '')}>
-    {cover && (overCover ? <div className="record-cover-tools">{coverButton}{actions}</div> : coverButton)}
+  return <article ref={cardRef} data-actions-open={touchActions || undefined}
+    className={'record-card kind-' + color + (cover ? ' record-cover-card' : '') + (waterfall && !cover ? ' waterfall-plain' : '')
+      + (waterfallFile ? ' waterfall-file' : '')}
+    onPointerDown={waterfall ? (event) => { pointer.current = event.pointerType; } : undefined}>
+    {cover && coverButton}
+    {waterfallFile && !cover && badge && <span className="record-cover-badge" aria-hidden="true">{badge}</span>}
     {medium && <button className="record-medium-media" type="button" onClick={open}
       aria-label={thumbKind ? previewHeading : '查看 ' + title}>{thumbnail}</button>}
     <button className="record-open" type="button" onClick={open} aria-label={'打开 ' + title}>
       {!cover && !medium && thumbnail}
       <div className="record-copy">
-        <h3>{title}</h3>
+        {!waterfallFile && <h3>{title}</h3>}
         {!shortcuts && preview && <p>{preview}</p>}
         <div className="record-meta">
           {!shortcuts && record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
@@ -166,7 +204,7 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
           {timestamp && <time dateTime={timestamp.toISOString()}>
             {waterfall && dateFormatter.format(timestamp) + ' '}{timeFormatter.format(timestamp)}
           </time>}
-          {record.type !== 'Text' && <span>{[cover ? '' : extension || label, size].filter(Boolean).join(' · ')}</span>}
+          {record.type !== 'Text' && <span>{[cover || (waterfallFile && badge) ? '' : extension || label, size].filter(Boolean).join(' · ')}</span>}
           {visibleTags.length > 0 && <span className="record-tag"><Tag size={12} />{visibleTags.join(' · ')}
             {record.tags.length > visibleTags.length && ' +' + (record.tags.length - visibleTags.length)}</span>}
         </div>
@@ -174,7 +212,10 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
         {detailed && preview && <p className="record-expanded-text">{preview}</p>}
       </div>
     </button>
-    {!overCover && actions}
+    {waterfall ? <div className="waterfall-controls">
+      {waterfallFile && <h3 className="waterfall-filename" title={title}>{title}</h3>}
+      {actions}
+    </div> : actions}
   </article>;
 }
 
