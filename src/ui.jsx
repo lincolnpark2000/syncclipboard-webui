@@ -33,14 +33,15 @@ export function Empty({ offline = false, title, children, action }) {
   </section>;
 }
 
-export function Dialog({ title, children, onClose, busy = false, panelClass = '' }) {
-  const ref = useRef(null);
+export function Dialog({ title, children, onClose, busy = false, panelClass = '', dialogRef, tools, ...interactions }) {
+  const localRef = useRef(null);
+  const ref = dialogRef ?? localRef;
   useEffect(() => {
     const dialog = ref.current;
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  return <dialog ref={ref} className={'dialog ' + panelClass} aria-label={title} onCancel={(event) => {
+  return <dialog ref={ref} className={'dialog ' + panelClass} aria-label={title} {...interactions} onCancel={(event) => {
     event.preventDefault();
     if (!busy) onClose();
   }} onClick={(event) => {
@@ -49,7 +50,10 @@ export function Dialog({ title, children, onClose, busy = false, panelClass = ''
     <section className="dialog-inner">
       <header className="dialog-heading">
         <h2>{title}</h2>
-        <IconButton icon={X} label="关闭" onClick={onClose} disabled={busy} />
+        <div className="dialog-heading-tools">
+          {tools}
+          <IconButton icon={X} label="关闭" onClick={onClose} disabled={busy} />
+        </div>
       </header>
       {children}
     </section>

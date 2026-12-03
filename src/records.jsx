@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  ArrowClockwise, DownloadSimple, ArrowSquareOut, ClipboardText, Clock, Copy, DotsThree, Eye, File as FileIcon,
+  ArrowClockwise, DownloadSimple, ArrowSquareOut, CaretLeft, CaretRight, ClipboardText, Clock, Copy, DotsThree, Eye, File as FileIcon,
   FileArchive, FileCode, FilePdf, FileText, FileVideo, Image, LinkSimple, PaperPlaneTilt, PencilSimple,
   PlayCircle, PushPin, ShareNetwork, Star, Tag, TextT, Trash, UploadSimple, Waveform,
 } from '@phosphor-icons/react';
-import { api, json, recordText, recordUrl, request } from './api.js';
+import { api, json, recordKey, recordText, recordUrl, request } from './api.js';
 import { AttachmentPreview, attachmentFormat } from './attachment-preview.jsx';
+import { usePreviewNavigation } from './preview-navigation.js';
 import { RecordThumbnail } from './thumbnails.jsx';
 import { Dialog, IconButton, Notice } from './ui.jsx';
 
@@ -119,11 +120,8 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, detai
   </span></>;
   const visibleTags = record.tags.slice(0, detailed ? 3 : 1);
   return <article className={'record-card kind-' + color + (cover ? ' record-cover-card' : '')}>
-    {cover && (format?.kind === 'pdf'
-      ? <a className="record-cover-link" href={recordUrl(record, 'inline')} target="_blank" rel="noopener"
-        aria-label={previewHeading}>{coverContent}</a>
-      : <button className="record-cover-link" type="button" aria-label={previewHeading}
-        onClick={() => onOpen(record, hasImage ? 'detail' : 'preview')}>{coverContent}</button>)}
+    {cover && <button className="record-cover-link" type="button" aria-label={previewHeading}
+      onClick={() => onOpen(record, 'preview')}>{coverContent}</button>}
     <button className="record-open" type="button" onClick={() => onOpen(record)} aria-label={'打开 ' + recordTitle(record)}>
       {!cover && thumbnail}
       <div className="record-copy">
@@ -284,30 +282,69 @@ export function ShareAttachment({ record, onClose }) {
   </Dialog>;
 }
 
-export function Detail({ record, capabilities, initialAction, onClose, onUpdate, onCopy, onCopyLink, onPublish }) {
-  const [content, setContent] = useState(null);
-  const [fullError, setFullError] = useState('');
+export function canPreviewRecord(record) {
+  return !record.deleted && (record.type === 'Text' || (record.type === 'Image' && record.hasData) || Boolean(attachmentFormat(record)));
+}
+
+export function Detail({ record, initialAction, onClose, navigation, ...actions }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [copied, setCopied] = useState('');
   const [confirm, setConfirm] = useState(initialAction === 'delete' || initialAction === 'publish' ? initialAction : '');
   const [editing, setEditing] = useState(initialAction === 'edit');
+  const blocked = Boolean(busy || editing || confirm);
+  const dialogRef = useRef(null);
+  const active = recordKey(record);
+  const keyboardAndTouch = usePreviewNavigation(dialogRef, navigation, blocked);
+  const heading = {
+    edit: '编辑记录', publish: '同步到设备', delete: '删除记录',
+  }[initialAction] ?? '记录详情';
+
+  useLayoutEffect(() => {
+    if (dialogRef.current) dialogRef.current.scrollTop = 0;
+  }, [active]);
+
+  const tools = navigation && <div className="preview-controls" role="group" aria-label="切换预览记录">
+    <IconButton icon={CaretLeft} label="上一条" disabled={blocked || !navigation.previous}
+      onClick={() => navigation.step(-1)} />
+    <span className="preview-position" aria-live="polite">{navigation.position} / {navigation.total}</span>
+    <IconButton icon={navigation.loading ? ArrowClockwise : CaretRight} label={navigation.loading ? '正在加载下一条' : '下一条'}
+      className={navigation.loading ? 'spinning' : ''} disabled={blocked || !navigation.next || navigation.loading}
+      onClick={() => navigation.step(1)} />
+  </div>;
+  function holdNavigation(set, value) {
+    if (value) navigation?.cancel();
+    set(value);
+  }
+  return <Dialog title={heading} onClose={onClose} busy={busy} dialogRef={dialogRef} tools={tools}
+    panelClass={'detail-dialog' + (navigation ? ' preview-gallery' : '')} {...keyboardAndTouch}>
+    <DetailContent key={active} {...{ record, initialAction, onClose, busy, confirm, editing }} {...actions}
+      setBusy={(value) => holdNavigation(setBusy, value)} setConfirm={(value) => holdNavigation(setConfirm, value)}
+      setEditing={(value) => holdNavigation(setEditing, value)} />
+  </Dialog>;
+}
+
+function DetailContent({
+  record, capabilities, initialAction, onClose, onUpdate, onCopy, onCopyLink, onPublish,
+  busy, setBusy, confirm, setConfirm, editing, setEditing,
+}) {
+  const [content, setContent] = useState(null);
+  const [fullError, setFullError] = useState('');
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState('');
   const [title, setTitle] = useState(record.title);
   const [tags, setTags] = useState(record.tags.join('，'));
   const kind = kinds[record.type];
   const time = recordDate(record);
   const showPreview = initialAction === 'detail' || initialAction === 'preview';
-  const heading = {
-    edit: '编辑记录', publish: '同步到设备', delete: '删除记录',
-  }[initialAction] ?? '记录详情';
 
   useEffect(() => {
-    let current = true;
-    if (showPreview && record.type === 'Text' && record.hasData && !record.deleted) {
-      recordText(record).then((text) => { if (current) setContent(text); })
-        .catch(() => { if (current) setFullError('完整文本暂时无法读取，以下为服务器保留的预览。'); });
-    }
-    return () => { current = false; };
+    if (!showPreview || record.type !== 'Text' || !record.hasData || record.deleted) return;
+    const controller = new AbortController();
+    recordText(record, controller.signal).then((text) => {
+      if (!controller.signal.aborted) setContent(text);
+    }).catch(() => {
+      if (!controller.signal.aborted) setFullError('完整文本暂时无法读取，以下为服务器保留的预览。');
+    });
+    return () => controller.abort();
   }, [record.type, record.hash, record.hasData, record.deleted, showPreview]);
 
   async function change(task) {
@@ -329,7 +366,7 @@ export function Detail({ record, capabilities, initialAction, onClose, onUpdate,
     onCopy(record, (message, failed) => (failed ? setError : setCopied)(message));
   }
 
-  return <Dialog title={heading} onClose={onClose} busy={busy} panelClass="detail-dialog">
+  return <>
     <div className="detail-content">
       <div className="detail-meta kind-violet">
         <span className={'type-tag kind-' + kind.color}><kind.icon size={15} />{kind.label}</span>
@@ -413,7 +450,7 @@ export function Detail({ record, capabilities, initialAction, onClose, onUpdate,
         <button className="button danger-quiet" disabled={busy} onClick={() => setConfirm('delete')}><Trash size={17} />删除</button>
       </>}
     </footer>}
-  </Dialog>;
+  </>;
 }
 
 const textLimit = 250_000;

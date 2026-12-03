@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArrowSquareOut, Eye, PlayCircle } from '@phosphor-icons/react';
+import { Eye, PlayCircle } from '@phosphor-icons/react';
 import { filePreviewFormat, groupPreviewFormat } from '../server/preview-formats.mjs';
 import { recordUrl, request } from './api.js';
 import { decodeText, readLimited } from './preview-data.js';
+import { PdfPreview } from './pdf-preview.jsx';
 import { Notice } from './ui.jsx';
 
 const textLimit = 512 * 1024;
@@ -118,9 +119,7 @@ export function AttachmentPreview({ record, startOpen = false }) {
   }, [kind, open, url, record.size]);
 
   if (!kind) return null;
-  if (kind === 'pdf') return <div className="attachment-preview">
-    <a className="button neutral" href={url} target="_blank" rel="noopener"><ArrowSquareOut size={17} />打开 PDF 预览</a>
-  </div>;
+  if (kind === 'pdf' && open) return <PdfPreview record={record} />;
   if (!open) return <div className="attachment-preview">
     <button className="button neutral" type="button" onClick={() => setOpen(true)}>
       {kind === 'audio' || kind === 'video' ? <PlayCircle size={18} /> : <Eye size={18} />}

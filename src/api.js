@@ -27,8 +27,8 @@ export function json(method, value) {
 export const recordKey = (record) => record.type + '/' + record.hash;
 export const recordUrl = (record, action = '') => '/api/history/' + recordKey(record) + (action && '/' + action);
 
-export async function recordText(record) {
-  if (record.hasData) return (await request(recordUrl(record, 'data'))).text();
+export async function recordText(record, signal) {
+  if (record.hasData) return (await request(recordUrl(record, 'data'), { signal })).text();
   return record.text;
 }
 

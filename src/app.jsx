@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowClockwise, ArrowDown, CaretDown, Cards, CheckCircle, ClipboardText, CloudCheck,
   CloudSlash, Database, DeviceMobile, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon, Palette, Plus,
@@ -7,7 +7,7 @@ import {
 import { api, copyImage, copyText, json, recordKey, recordUrl, writeClipboardText } from './api.js';
 import { useHistory } from './history.js';
 import {
-  Composer, dayLabel, Detail, displaySize, kinds, RecordCard, RecordOptions, recordDate, ShareAttachment,
+  canPreviewRecord, Composer, dayLabel, Detail, displaySize, kinds, RecordCard, RecordOptions, recordDate, ShareAttachment,
 } from './records.jsx';
 import { Brand, Dialog, Empty, IconButton, Login, Notice } from './ui.jsx';
 import { createThumbnailQueue } from './thumbnails.jsx';
@@ -29,20 +29,8 @@ function MenuItem({ item, active, onChoose, compact, standalone }) {
   </button>;
 }
 
-function Navigation({ view, onChoose, session, online }) {
-  const hostname = new URL(session.server).hostname;
-  return <>
-    <aside className="sidebar">
-      <Brand subtitle={null} />
-      <nav aria-label="剪贴板管理" className="side-nav">
-        {Object.keys(views).map((item) => <MenuItem key={item} {...{ item, onChoose }} active={item === view} />)}
-      </nav>
-      <button type="button" className="server-link" onClick={() => onChoose('settings')}>
-        <span className={'server-light' + (online ? '' : ' disconnected')} />
-        <span><strong>{online ? '已连接' : '连接不可用'}</strong><small>{hostname}</small></span>
-        <GearSix size={16} />
-      </button>
-    </aside>
+function MobileNavigation({ view, onChoose }) {
+  return (
     <nav className="bottom-nav" aria-label="移动端导航">
       <div className="dock-tabs">
         {['history', 'stars', 'settings'].map((item) =>
@@ -50,14 +38,18 @@ function Navigation({ view, onChoose, session, online }) {
       </div>
       <MenuItem item="search" active={view === 'search'} onChoose={onChoose} compact standalone />
     </nav>
-  </>;
+  );
 }
 
-function Topbar({ view, onCompose, onRefresh, busy, online }) {
+function Topbar({ view, onChoose, onCompose, onRefresh, busy, online }) {
   const { label, icon: ViewIcon } = views[view];
   return <header className="topbar">
     <div className="topbar-inner">
+      <div className="desktop-brand"><Brand subtitle={null} /></div>
       <div className="topbar-title"><span className="header-icon"><ViewIcon size={19} weight="duotone" /></span><h1>{label}</h1></div>
+      <nav className="desktop-nav" aria-label="桌面导航">
+        {Object.keys(views).map((item) => <MenuItem key={item} {...{ item, onChoose }} compact active={item === view} />)}
+      </nav>
       <div className="topbar-actions">
         {['history', 'stars'].includes(view) && <IconButton icon={ArrowClockwise} className={busy ? 'refresh spinning' : 'refresh'}
           label="刷新历史" onClick={onRefresh} disabled={busy} />}
@@ -124,6 +116,13 @@ function groupRecords(records, sort) {
   return [...days.values()];
 }
 
+function timelineGroups(records, sort) {
+  const groups = groupRecords(records.filter((record) => !record.pinned), sort);
+  const pinned = records.filter((record) => record.pinned);
+  if (pinned.length) groups.unshift({ label: '置顶', records: pinned });
+  return groups;
+}
+
 function HistoryTail({ history }) {
   const marker = useRef(null);
   const { busy, error, loadMore } = history;
@@ -150,7 +149,7 @@ function HistoryTail({ history }) {
   </div>;
 }
 
-function Timeline({ history, view, sort, search, type, tag, onOpen, onCopy, onToggle, busy, detailed, thumbnailQueue }) {
+function Timeline({ history, groups, view, sort, search, type, tag, onOpen, onCopy, onToggle, busy, detailed, thumbnailQueue }) {
   const { records, more, busy: loading, error, page } = history;
   if (loading && page === 0) {
     return <div role="status" className="timeline-loading">
@@ -170,9 +169,6 @@ function Timeline({ history, view, sort, search, type, tag, onOpen, onCopy, onTo
         : '从已连接的设备复制内容，或发送一条新记录。'}
     </Empty>;
   }
-  const groups = groupRecords(records.filter((record) => !record.pinned), sort);
-  const pinned = records.filter((record) => record.pinned);
-  if (pinned.length) groups.unshift({ label: '置顶', records: pinned });
   return <div className="timeline">
     {groups.map(({ label, date, records: items }) => <section key={label ?? date?.toDateString() ?? 'unknown'} className="day">
       <header className="day-heading"><h2>{label ?? dayLabel(date)}</h2></header>
@@ -303,6 +299,7 @@ function Workspace({ session, config, onSignOut }) {
   const [sort, setSort] = useState('created');
   const [stats, setStats] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [pendingPreview, setPendingPreview] = useState(null);
   const [compose, setCompose] = useState(false);
   const [pending, setPending] = useState(new Set());
   const [toast, setToast] = useState(null);
@@ -318,6 +315,11 @@ function Workspace({ session, config, onSignOut }) {
   const activeTag = tag.trim() ? debounceTag : '';
   const enabled = view !== 'settings' && (view !== 'search' || Boolean(activeSearch || type || activeTag));
   const history = useHistory({ view, enabled, type, search: activeSearch, sort, tag: activeTag });
+  const groups = useMemo(() => timelineGroups(history.records, sort), [history.records, sort]);
+  const previewRecords = useMemo(() => groups.flatMap((group) => group.records).filter(canPreviewRecord), [groups]);
+  const gallery = detail && ['detail', 'preview'].includes(detail.action) && canPreviewRecord(detail.record);
+  const galleryKey = gallery ? recordKey(detail.record) : null;
+  const previewIndex = galleryKey ? previewRecords.findIndex((record) => recordKey(record) === galleryKey) : -1;
   const online = browserOnline && serverOnline;
   const toastTimer = useRef(null);
   const statsRequest = useRef(null);
@@ -355,6 +357,21 @@ function Workspace({ session, config, onSignOut }) {
     if (view === 'settings') refreshStats();
   }, [view]);
 
+  useEffect(() => {
+    if (!pendingPreview) return;
+    if (pendingPreview !== galleryKey) {
+      setPendingPreview(null);
+      return;
+    }
+    const next = previewIndex < 0 ? null : previewRecords[previewIndex + 1];
+    if (next) {
+      setDetail({ record: next, action: 'preview' });
+      setPendingPreview(null);
+    } else if (!history.busy) {
+      setPendingPreview(null);
+    }
+  }, [pendingPreview, galleryKey, previewIndex, previewRecords, history.busy]);
+
   function notify(text, danger = false) {
     setToast({ text, danger });
     clearTimeout(toastTimer.current);
@@ -363,6 +380,18 @@ function Workspace({ session, config, onSignOut }) {
 
   function openRecord(record, action = 'detail') {
     setDetail({ record, action });
+  }
+
+  function stepPreview(direction) {
+    if (previewIndex < 0) return;
+    const next = previewRecords[previewIndex + direction];
+    if (next) {
+      setPendingPreview(null);
+      setDetail({ record: next, action: 'preview' });
+    } else if (direction > 0 && history.more && !pendingPreview) {
+      setPendingPreview(galleryKey);
+      if (!history.busy) history.loadMore();
+    }
   }
 
   function chooseRecordLayout(value) {
@@ -468,9 +497,9 @@ function Workspace({ session, config, onSignOut }) {
   }
 
   return <div className="app">
-    <Navigation {...{ view, session, online }} onChoose={selectView} />
+    <MobileNavigation view={view} onChoose={selectView} />
     <div className="workspace">
-      <Topbar {...{ view, online }} onCompose={() => setCompose(true)} onRefresh={history.refresh} busy={history.busy} />
+      <Topbar {...{ view, online }} onChoose={selectView} onCompose={() => setCompose(true)} onRefresh={history.refresh} busy={history.busy} />
       <main className="main-content" id="content">
         {!browserOnline && <Notice>网络已断开。重新联网后可刷新记录。</Notice>}
         {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut, recordLayout }} {...install}
@@ -478,7 +507,7 @@ function Workspace({ session, config, onSignOut }) {
           {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
           <Filters key={view} {...{ type, sort, tag }} tagsEnabled={session.capabilities.tags}
             onType={setType} onSort={setSort} onTag={setTag} />
-          {enabled && <Timeline {...{ history, view, sort, type, tag, onCopy, thumbnailQueue }} search={activeSearch} onToggle={toggleRecord}
+          {enabled && <Timeline {...{ history, groups, view, sort, type, tag, onCopy, thumbnailQueue }} search={activeSearch} onToggle={toggleRecord}
             busy={pending} onOpen={openRecord} detailed={view === 'history' && recordLayout === 'detailed'} />}
         </>}
       </main>
@@ -487,8 +516,13 @@ function Workspace({ session, config, onSignOut }) {
       capabilities={session.capabilities} onClose={() => setDetail(null)} onOpen={openRecord}
       onUpdate={update} onCopy={onCopy} onCopyLink={copyLink} />}
     {detail?.action === 'share' && <ShareAttachment key={recordKey(detail.record)} record={detail.record} onClose={() => setDetail(null)} />}
-    {detail && !['options', 'share'].includes(detail.action) && <Detail key={recordKey(detail.record) + '/' + detail.action}
+    {detail && !['options', 'share'].includes(detail.action) && <Detail key={gallery ? 'preview-gallery' : recordKey(detail.record) + '/' + detail.action}
       record={detail.record} initialAction={detail.action} capabilities={session.capabilities} onClose={() => setDetail(null)}
+      navigation={previewIndex < 0 ? null : {
+        position: previewIndex + 1, total: previewRecords.length, previous: previewIndex > 0,
+        next: previewIndex + 1 < previewRecords.length || history.more, loading: pendingPreview === galleryKey,
+        step: stepPreview, cancel: () => setPendingPreview(null),
+      }}
       onUpdate={update} onCopy={onCopy} onCopyLink={copyLink} onPublish={onPublish} />}
     {compose && <Composer uploadMB={config.uploadMB} onClose={() => setCompose(false)} onDone={donePublishing} />}
     {shareLink && <Dialog title="免登录下载链接" onClose={() => setShareLink(null)} panelClass="record-menu">
