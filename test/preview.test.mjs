@@ -54,8 +54,12 @@ test('online file previews keep authorization and preserve upstream media byte r
     });
     assert.equal(login.status, 200);
     const cookie = login.headers.get('set-cookie').split(';')[0];
+    const { thumbnailScope } = (await login.json()).session;
     const headers = { Cookie: cookie, Range: 'bytes=2-5' };
-    const response = await fetch(prefix + media + '/inline', { headers });
+    const playback = prefix + media + '/inline?playback=' + thumbnailScope;
+    assert.equal((await fetch(playback)).status, 401);
+    assert.equal((await fetch(prefix + media + '/inline?playback=' + media.toLowerCase(), { headers })).status, 403);
+    const response = await fetch(playback, { headers });
     assert.equal(response.status, 206);
     assert.equal(response.headers.get('content-type'), 'video/mp4');
     assert.equal(response.headers.get('content-disposition'), 'inline');

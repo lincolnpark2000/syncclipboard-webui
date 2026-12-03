@@ -616,7 +616,8 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
       onUpdate={update} onCopy={onCopy} onCopyLink={copyLink} />}
     {detail?.action === 'share' && <ShareAttachment key={recordKey(detail.record)} record={detail.record} onClose={() => setDetail(null)} />}
     {detail && !['options', 'share'].includes(detail.action) && <Detail key={gallery ? 'preview-gallery' : recordKey(detail.record) + '/' + detail.action}
-      record={detail.record} initialAction={detail.action} capabilities={session.capabilities} onClose={() => setDetail(null)}
+      record={detail.record} initialAction={detail.action} capabilities={session.capabilities} cacheScope={session.thumbnailScope}
+      onClose={() => setDetail(null)}
       navigation={previewIndex < 0 ? null : {
         position: previewIndex + 1, total: previewRecords.length, previous: previewIndex > 0,
         next: previewIndex + 1 < previewRecords.length || history.more, loading: pendingPreview === galleryKey,
@@ -668,17 +669,19 @@ export function App() {
   useEffect(() => {
     const logout = () => {
       thumbnailCache?.clear();
+      if (thumbnailScope) navigator.serviceWorker?.controller?.postMessage({ clearPlayback: thumbnailScope });
       setSession(null);
       setExpired(true);
     };
     window.addEventListener('clipboard:session-expired', logout);
     return () => window.removeEventListener('clipboard:session-expired', logout);
-  }, [thumbnailCache]);
+  }, [thumbnailCache, thumbnailScope]);
 
   async function signOut() {
     try {
       await api('/api/session', { method: 'DELETE' });
       thumbnailCache?.clear();
+      if (thumbnailScope) navigator.serviceWorker?.controller?.postMessage({ clearPlayback: thumbnailScope });
       setSession(null);
       setExpired(false);
     } catch (error) {

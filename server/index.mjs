@@ -106,10 +106,14 @@ function setCookie(req, res, id, maxAge) {
   ].filter(Boolean).join('; '));
 }
 
-function publicSession(session, id) {
+function sessionCacheScope(id) {
   // The browser can partition previews without receiving the HttpOnly cookie value.
-  const thumbnailScope = createHash('sha256').update('thumbnail-cache:' + id).digest('hex');
-  return { server: session.server, username: session.username, capabilities: session.capabilities, thumbnailScope };
+  return createHash('sha256').update('thumbnail-cache:' + id).digest('hex');
+}
+
+function publicSession(session, id) {
+  return { server: session.server, username: session.username, capabilities: session.capabilities,
+    thumbnailScope: sessionCacheScope(id) };
 }
 
 function checkLoginBudget(req) {
@@ -360,7 +364,12 @@ async function api(req, res, url, signal) {
       await client.publishRecord(ref);
       return json(res, { ok: true });
     }
-    if (action === 'inline' && method === 'GET') return sendFilePreview(req, res, client, ref);
+    if (action === 'inline' && method === 'GET') {
+      if (query.has('playback') && query.get('playback') !== sessionCacheScope(sessionId(req))) {
+        throw new ApiError(403, '此预览属于另一个登录会话。');
+      }
+      return sendFilePreview(req, res, client, ref);
+    }
     if (['download', 'data', 'preview'].includes(action) && method === 'GET') {
       return sendAttachment(res, await client.attachment(ref, action === 'preview'), action);
     }

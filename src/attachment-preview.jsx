@@ -51,24 +51,55 @@ async function loadGroup(record, signal) {
   return { name, image: member.blob.slice(0, member.blob.size, format.mime) };
 }
 
-async function loadPlayback(url, size, signal) {
-  const response = await request(url, { signal, headers: { Range: 'bytes=0-0' } });
-  if (response.status === 206) {
-    await response.body?.cancel();
-    return { src: url };
-  }
+async function loadPlaybackFallback(url, size, signal) {
+  const response = await request(url, { signal, headers: { Range: 'bytes=0-0', 'X-Clipboard-Playback': 'fallback' } });
   const length = response.headers.get('content-length');
   const knownSize = length === null ? size : Number(length);
-  if (Number.isFinite(knownSize) && knownSize <= playbackLimit) {
+  if (response.status === 200 && Number.isFinite(knownSize) && knownSize <= playbackLimit) {
     const { chunks, truncated } = await readLimited(response, playbackLimit);
     if (!truncated) {
-      const blob = new Blob(chunks, { type: response.headers.get('content-type') || '' });
-      return { blob };
+      return new Blob(chunks, { type: response.headers.get('content-type') || '' });
     }
   } else {
     await response.body?.cancel();
   }
-  return { src: url, sequential: true };
+  throw new Error('当前浏览器无法播放此附件，可以下载后查看。');
+}
+
+function MediaPlayback({ kind, url, size, cacheScope }) {
+  const [fallback, setFallback] = useState(false);
+  const [localUrl, setLocalUrl] = useState('');
+  const [error, setError] = useState('');
+  const failure = '当前浏览器无法播放此附件，可以下载后查看。';
+  const streamingUrl = cacheScope ? url + '?playback=' + cacheScope : url;
+
+  useEffect(() => {
+    if (!fallback) return;
+    const controller = new AbortController();
+    let objectUrl;
+    loadPlaybackFallback(streamingUrl, size, controller.signal).then((blob) => {
+      if (controller.signal.aborted) return;
+      objectUrl = URL.createObjectURL(blob);
+      setLocalUrl(objectUrl);
+    }).catch((issue) => {
+      if (!controller.signal.aborted) setError(issue instanceof TypeError ? failure : issue.message);
+    });
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [fallback, streamingUrl, size]);
+
+  function onMediaError() {
+    if (!fallback && (!Number.isFinite(size) || size <= playbackLimit)) setFallback(true);
+    else setError(failure);
+  }
+
+  if (error) return <Notice>{error}</Notice>;
+  if (fallback && !localUrl) return <p className="muted" role="status">正在准备兼容播放…</p>;
+  const src = localUrl || streamingUrl;
+  const props = { crossOrigin: 'anonymous', src, controls: true, preload: 'metadata', onError: onMediaError };
+  return kind === 'video' ? <video {...props} className="attachment-video" playsInline /> : <audio {...props} />;
 }
 
 function WordDocument({ blocks, truncated }) {
@@ -89,23 +120,23 @@ function WordDocument({ blocks, truncated }) {
   </>;
 }
 
-export function AttachmentPreview({ record, startOpen = false }) {
+export function AttachmentPreview({ record, startOpen = false, cacheScope }) {
   const kind = attachmentFormat(record)?.kind;
+  const media = kind === 'audio' || kind === 'video';
   const [open, setOpen] = useState(startOpen);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const url = recordUrl(record, 'inline');
 
   useEffect(() => {
-    if (!open || !['audio', 'video', 'docx', 'text', 'group'].includes(kind)) return;
+    if (!open || !['docx', 'text', 'group'].includes(kind)) return;
     const controller = new AbortController();
     let objectUrl;
     const signal = controller.signal;
-    const task = kind === 'audio' || kind === 'video' ? loadPlayback(url, record.size, signal)
-      : kind === 'group' ? loadGroup(record, signal) : loadDocument(record, kind, signal);
+    const task = kind === 'group' ? loadGroup(record, signal) : loadDocument(record, kind, signal);
     task.then((data) => {
       if (controller.signal.aborted) return;
-      if (data.blob || data.image) objectUrl = URL.createObjectURL(data.blob ?? data.image);
+      if (data.image) objectUrl = URL.createObjectURL(data.image);
       setResult(objectUrl ? { src: objectUrl, name: data.name } : data);
     }).catch((issue) => {
       if (!controller.signal.aborted) {
@@ -122,17 +153,17 @@ export function AttachmentPreview({ record, startOpen = false }) {
   if (kind === 'pdf' && open) return <PdfPreview record={record} />;
   if (!open) return <div className="attachment-preview">
     <button className="button neutral" type="button" onClick={() => setOpen(true)}>
-      {kind === 'audio' || kind === 'video' ? <PlayCircle size={18} /> : <Eye size={18} />}
-      {kind === 'audio' || kind === 'video' ? '在线播放' : '在线预览'}
+      {media ? <PlayCircle size={18} /> : <Eye size={18} />}
+      {media ? '在线播放' : '在线预览'}
     </button>
   </div>;
-  const onMediaError = () => setError('当前浏览器无法播放此附件，可以下载后查看。');
   return <section className="attachment-preview" aria-label="附件预览">
+    {media && <MediaPlayback {...{ kind, url, cacheScope }} size={record.size} />}
     {error && <Notice>{error}</Notice>}
     {kind === 'image' && !error && <div className="detail-image">
       <img src={url} alt={record.text} decoding="async" onError={() => setError('无法预览此图片，可以下载查看。')} />
     </div>}
-    {kind !== 'image' && !error && !result && <p className="muted" role="status">正在读取附件…</p>}
+    {kind !== 'image' && !media && !error && !result && <p className="muted" role="status">正在读取附件…</p>}
     {result?.name && <p className="muted attachment-caption">{result.name}</p>}
     {result && (kind === 'text' || (kind === 'group' && !result.src)) && <>
       <pre className="detail-text" tabIndex={0} aria-label="文件正文">{result.text || '此文件没有文字。'}</pre>
@@ -142,12 +173,5 @@ export function AttachmentPreview({ record, startOpen = false }) {
       <img src={result.src} alt={result.name} decoding="async" onError={() => setError('当前浏览器无法预览组内的图片，可下载查看。')} />
     </div>}
     {result && kind === 'docx' && <WordDocument {...result} />}
-    {result && !error && kind === 'video' &&
-      <video src={result.src} className="attachment-video" controls playsInline
-        preload={result.sequential ? 'none' : 'metadata'} onError={onMediaError} />}
-    {result && !error && kind === 'audio' &&
-      <audio src={result.src} controls preload={result.sequential ? 'none' : 'metadata'} onError={onMediaError} />}
-    {result?.sequential && !error &&
-      <p className="muted attachment-caption">服务端按顺序传输此文件，拖动进度的效果取决于浏览器。</p>}
   </section>;
 }

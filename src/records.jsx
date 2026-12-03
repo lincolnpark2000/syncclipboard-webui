@@ -335,7 +335,7 @@ export function Detail({ record, initialAction, onClose, navigation, ...actions 
 }
 
 function DetailContent({
-  record, capabilities, initialAction, onClose, onUpdate, onCopy, onCopyLink, onPublish,
+  record, capabilities, cacheScope, initialAction, onClose, onUpdate, onCopy, onCopyLink, onPublish,
   busy, setBusy, confirm, setConfirm, editing, setEditing,
 }) {
   const [content, setContent] = useState(null);
@@ -393,7 +393,7 @@ function DetailContent({
       </>}
       {showPreview && record.type === 'Image' && !record.deleted && <div className="detail-image"><Thumbnail record={record} /></div>}
       {showPreview && !['Text', 'Image'].includes(record.type) && <FilePreview record={record} />}
-      {showPreview && <AttachmentPreview record={record} startOpen={initialAction === 'preview'} />}
+      {showPreview && <AttachmentPreview record={record} cacheScope={cacheScope} startOpen={initialAction === 'preview'} />}
       {showPreview && record.type === 'Group' && <ul className="group-files" aria-label="文件组内容">
         {groupFiles(record).map((name, index) => <li key={index}><FileIcon size={16} />{name}</li>)}
       </ul>}
