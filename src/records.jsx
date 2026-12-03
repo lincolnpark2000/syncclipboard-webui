@@ -118,27 +118,30 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
     && (record.hasData || preview.length > 150 || preview.split('\n').length > 5);
   const extension = shortcuts && record.type === 'File' ? /\.([a-z\d]{1,12})$/i.exec(record.text.trim())?.[1].toUpperCase() : '';
   const cover = detailed && Boolean(thumbKind);
+  const overCover = waterfall && thumbKind === 'image';
   const thumbnail = <RecordThumbnail record={record} kind={thumbKind} icon={thumbnailIcons[thumbKind] ?? KindIcon}
     queue={thumbnailQueue} cover={cover} badge={extension || label} />;
   const previewVerb = hasImage ? '查看原图' : '预览';
   const previewHeading = previewVerb + ' ' + title;
-  const coverContent = <>{thumbnail}<span className="cover-preview-action" aria-hidden="true">
-    {isMedia ? <PlayCircle size={22} weight="bold" /> : <Eye size={21} weight="bold" />}{previewVerb}
-  </span></>;
+  const coverContent = <>{thumbnail}
+    {!overCover && <span className="cover-preview-action" aria-hidden="true">
+      {isMedia ? <PlayCircle size={22} weight="bold" /> : <Eye size={21} weight="bold" />}{previewVerb}
+    </span>}
+  </>;
   const source = imageSources.find(({ value }) => value === imageSource(record));
   const otherTags = source?.badge ? record.tags.filter((tag) => tag !== source.label) : record.tags;
   const visibleTags = otherTags.slice(0, detailed ? 3 : medium ? 2 : 1);
   function open() { onOpen(record, medium && format ? 'preview' : 'detail'); }
-  const overCover = waterfall && thumbKind === 'image';
   const coverButton = <button className="record-cover-link" type="button" aria-label={previewHeading}
     onClick={() => onOpen(record, 'preview')}>{coverContent}</button>;
   const actions = <div className={'record-actions' + (overCover ? ' cover-actions' : '')} role="group" aria-label="记录快捷操作">
     {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={19} weight={shortcuts ? 'bold' : 'regular'}
-      label={labelForCopy} onClick={() => onCopy(record)} />}
+      className="record-action-copy" label={labelForCopy}
+      caption={waterfall ? (labelForCopy === '复制分享链接' ? '链接' : '复制') : undefined} onClick={() => onCopy(record)} />}
     {shortcuts && <>
-      <IconButton icon={Star} className={record.starred ? 'record-action-star' : ''} weight={record.starred ? 'fill' : 'bold'}
+      <IconButton icon={Star} className="record-action-star" caption={waterfall ? '收藏' : undefined} weight={record.starred ? 'fill' : 'bold'}
         label={record.starred ? '取消收藏' : '收藏'} aria-pressed={record.starred} disabled={busy} onClick={() => onToggle(record, 'starred')} />
-      <IconButton icon={PushPin} weight={record.pinned ? 'fill' : 'bold'}
+      <IconButton icon={PushPin} className="record-action-pin" caption={waterfall ? '置顶' : undefined} weight={record.pinned ? 'fill' : 'bold'}
         label={record.pinned ? '取消置顶' : '置顶'} aria-pressed={record.pinned} disabled={busy} onClick={() => onToggle(record, 'pinned')} />
       {canReadFullText && <IconButton icon={Eye} className="record-action-preview" weight="bold" caption="全文"
         label="查看全文" onClick={() => onOpen(record)} />}
@@ -146,7 +149,7 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
         aria-label="下载附件" title="下载附件"><DownloadSimple size={19} weight="bold" aria-hidden="true" />
         {detailed && <span className="icon-caption" aria-hidden="true">下载</span>}</a>}
     </>}
-    <IconButton icon={DotsThree} size={23} weight={shortcuts ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
+    <IconButton icon={DotsThree} caption={waterfall ? '更多' : undefined} size={23} weight={shortcuts ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
       onClick={() => onOpen(record, 'options')} disabled={busy} />
   </div>;
   return <article className={'record-card kind-' + color + (cover ? ' record-cover-card' : '')}>
