@@ -533,7 +533,7 @@ export function Composer({ uploadMB, onClose, onDone }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const textInput = useRef(null);
-  const limit = uploadMB * 1024 ** 2;
+  const limit = uploadMB === 0 ? Infinity : uploadMB * 1024 ** 2;
   const textMode = mode === 'Text';
   const imageMode = mode === 'Image';
   const working = busy || reading;
@@ -672,7 +672,7 @@ export function Composer({ uploadMB, onClose, onDone }) {
               ? <img className="compose-preview" src={preview} alt="待发送图片预览" onError={() => setPreview('')} />
               : <UploadSimple size={25} />}
             <strong>{file?.name ?? (imageMode ? '选择图片' : '选择文件')}</strong>
-            <span>{file ? displaySize(file.size) : '单个文件最多 ' + uploadMB + ' MB'}</span>
+            <span>{file ? displaySize(file.size) : uploadMB === 0 ? 'WebUI 不限单文件大小' : '单个文件最多 ' + uploadMB + ' MB'}</span>
           </label>}
       </div>
       {error && <Notice>{error}</Notice>}

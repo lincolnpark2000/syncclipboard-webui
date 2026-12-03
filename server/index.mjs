@@ -5,6 +5,9 @@ import { extname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { FileManagement } from './file-management.mjs';
+import { ImageDedup } from './image-dedup.mjs';
+import { HistoryDedup } from './history-dedup.mjs';
 import { EncryptedStore } from './sessions.mjs';
 import { filePreviewFormat, nativePreviewMime } from './preview-formats.mjs';
 import { ApiError, loginServer, normalizeServer, recordRef, serverAllowlist, SyncClipboard } from './syncclipboard.mjs';
@@ -16,15 +19,20 @@ const defaultServer = defaultInput ? loginServer(defaultInput, allowedServers) :
 const shareBase = process.env.WEBUI_SHARE_ORIGIN?.trim();
 const shareOrigin = shareBase && new URL(normalizeServer(shareBase));
 if (shareOrigin && shareOrigin.pathname !== '/') throw new Error('WEBUI_SHARE_ORIGIN must be a WebUI origin without a path.');
-const uploadMB = Number(process.env.MAX_UPLOAD_MB || 128);
-if (!Number.isInteger(uploadMB) || uploadMB < 1 || uploadMB > 2048) {
-  throw new Error('MAX_UPLOAD_MB must be an integer from 1 to 2048.');
+const uploadMB = Number(process.env.MAX_UPLOAD_MB?.trim() || 128);
+const bytesPerMB = 1024 ** 2;
+const maxUploadMB = Math.floor(Number.MAX_SAFE_INTEGER / bytesPerMB);
+if (!Number.isInteger(uploadMB) || uploadMB < 0 || uploadMB > maxUploadMB) {
+  throw new Error('MAX_UPLOAD_MB must be an integer from 0 to ' + maxUploadMB + ' (0 disables the limit).');
 }
-const uploadLimit = uploadMB * 1024 * 1024;
+const uploadLimit = uploadMB === 0 ? Infinity : uploadMB * bytesPerMB;
 const cookieName = 'syncclip_session';
 const dataDirectory = process.env.SESSION_DIR || fileURLToPath(new URL('../.session-data/', import.meta.url));
 const sessions = new EncryptedStore(dataDirectory);
 const shares = new EncryptedStore(dataDirectory, 'shares.enc');
+const imageDedup = new ImageDedup(new EncryptedStore(dataDirectory, 'image-dedup.enc'), allowedServers, shares);
+const historyDedup = new HistoryDedup(shares);
+const fileManagement = new FileManagement();
 const attempts = new Map();
 const day = 86_400_000;
 const rememberLifetime = 30 * day;
@@ -158,6 +166,11 @@ async function signIn(req, res, signal) {
   const session = { server, username, authorization, capabilities, remember: keep,
     expires: Date.now() + (keep ? rememberLifetime : day) };
   sessions.save(id, session, sessionId(req));
+  try {
+    imageDedup.renew(session);
+  } catch (error) {
+    console.error('Could not renew image dedup connection:', error.code ?? error.name);
+  }
   setCookie(req, res, id, keep ? rememberLifetime / 1000 : null);
   return json(res, { session: publicSession(session, id) });
 }
@@ -340,6 +353,30 @@ async function api(req, res, url, signal) {
   const session = activeSession(req, res);
   if (!session) throw new ApiError(401, '会话已结束，请重新连接。');
   const client = new SyncClipboard(session.server, session.authorization, signal);
+  if (path === '/api/file-management' && method === 'GET') return json(res, await fileManagement.list(session, client));
+  if (path === '/api/file-management/delete') {
+    if (method === 'GET') return json(res, fileManagement.status(session));
+    if (method === 'POST') return json(res, fileManagement.start(session, await readObject(req, 2_100_000)), 202);
+  }
+  if (path === '/api/image-dedup') {
+    if (method === 'GET') return json(res, imageDedup.state(session));
+    if (method === 'PUT') return json(res, await imageDedup.configure(session, await readObject(req), client));
+  }
+  if (path === '/api/history-dedup') {
+    if (method === 'GET') {
+      const page = Number(query.get('page') || 1);
+      if (!Number.isSafeInteger(page) || page < 1) throw new ApiError(400, '页码无效。');
+      return json(res, historyDedup.status(session, page));
+    }
+    if (method === 'POST') {
+      const { mode } = await readObject(req);
+      return json(res, historyDedup.start(session, mode), 202);
+    }
+    if (method === 'DELETE') return json(res, historyDedup.cancel(session));
+  }
+  if (path === '/api/history-dedup/clean' && method === 'POST') {
+    return json(res, historyDedup.clean(session, await readObject(req, 128_000)), 202);
+  }
   if (path === '/api/history' && method === 'GET') return json(res, await client.history(queryInput(query, session.capabilities)));
   if (path === '/api/statistics' && method === 'GET') return json(res, await client.statistics());
   if (path === '/api/current' && method === 'PUT') {
@@ -438,6 +475,11 @@ const server = createServer({ requestTimeout: 600_000 }, async (req, res) => {
   }
 });
 
+server.once('close', () => {
+  imageDedup.close();
+  historyDedup.close();
+  fileManagement.close();
+});
 server.listen(Number(process.env.PORT || 8080), process.env.HOST || '0.0.0.0', () => {
   console.log('SyncClipboard WebUI listening on port ' + server.address().port);
 });

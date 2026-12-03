@@ -9,6 +9,7 @@ FROM node:24-alpine
 ENV NODE_ENV=production PORT=8080 SESSION_DIR=/app/session-data
 WORKDIR /app
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/node_modules/pngjs ./node_modules/pngjs
 COPY server ./server
 RUN chmod -R a+rX dist server \
     && mkdir -m 700 /app/session-data \

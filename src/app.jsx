@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   ArrowClockwise, ArrowDown, ArrowsOut, Cards, CheckCircle, ClipboardText, CloudCheck,
-  CloudSlash, Database, DeviceMobile, FunnelSimple, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon,
+  CloudSlash, Database, DeviceMobile, FolderOpen, FunnelSimple, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon,
   Palette, PaperPlaneTilt, Plus, Rows, SignOut, SquaresFour, Star, Sun, X,
 } from '@phosphor-icons/react';
 import { api, copyImage, copyText, json, recordKey, recordUrl, writeClipboardText } from './api.js';
 import { attachmentFormat } from './attachment-preview.jsx';
+import { FileManagement } from './file-management.jsx';
 import { useHistory } from './history.js';
+import { ImageDedupSettings } from './image-dedup-settings.jsx';
 import { Masonry } from './masonry.jsx';
 import {
   canPreviewRecord, Composer, dayLabel, Detail, displaySize, kinds, RecordCard, RecordOptions, recordDate, ShareAttachment,
@@ -20,6 +22,7 @@ const views = {
   history: { label: '剪贴板历史', short: '历史', icon: ClipboardText },
   stars: { label: '收藏', short: '收藏', icon: Star },
   search: { label: '搜索', short: '搜索', icon: MagnifyingGlass },
+  files: { label: '文件管理', short: '文件管理', icon: FolderOpen },
   settings: { label: '设置', short: '设置', icon: GearSix },
 };
 
@@ -72,10 +75,12 @@ function Topbar({ view, onChoose, onCompose, onRefresh, busy, online, ...filter 
       <div className="topbar-actions">
         {['history', 'stars'].includes(view) && <IconButton icon={ArrowClockwise} className={busy ? 'refresh spinning' : 'refresh'}
           label="刷新历史" onClick={onRefresh} disabled={busy} />}
-        {view !== 'settings' && <FilterToggle {...filter} />}
+        {view !== 'settings' && view !== 'files' && <FilterToggle {...filter} />}
         <button className="button primary compose-button" aria-label="发送剪贴板" onClick={onCompose} disabled={!online}>
           <Plus size={18} weight="bold" /><span aria-hidden="true">发送</span>
         </button>
+        <IconButton icon={FolderOpen} className={'mobile-settings' + (view === 'files' ? ' active' : '')}
+          label="文件管理" aria-current={view === 'files' ? 'page' : undefined} onClick={() => onChoose('files')} />
         <IconButton icon={GearSix} className={'mobile-settings' + (view === 'settings' ? ' active' : '')}
           label="设置" aria-current={view === 'settings' ? 'page' : undefined} onClick={() => onChoose('settings')} />
       </div>
@@ -219,7 +224,7 @@ function readContentWidth() {
 }
 
 function Settings({ session, stats, config, online, onSignOut, install, installed, recordLayout, onRecordLayout,
-  contentWidth, onContentWidth, fullWidth, onFullWidth }) {
+  contentWidth, onContentWidth, fullWidth, onFullWidth, onCleanup }) {
   const [appearance, setAppearance] = useState(() => document.documentElement.dataset.appearance ?? 'system');
   const [widthInput, setWidthInput] = useState(() => String(contentWidth));
   const number = (value) => value == null ? '—' : value.toLocaleString('zh-CN');
@@ -280,9 +285,10 @@ function Settings({ session, stats, config, online, onSignOut, install, installe
         <div><dt>历史记录</dt><dd>{number(stats?.active)}{stats?.active != null && ' 条'}</dd></div>
         <div><dt>收藏</dt><dd>{number(stats?.starred)}{stats?.starred != null && ' 条'}</dd></div>
         <div><dt>附件占用</dt><dd>{stats?.sizeMB == null ? '—' : displaySize(Math.round(stats.sizeMB * 1024 ** 2))}</dd></div>
-        <div><dt>单文件上传上限</dt><dd>{config.uploadMB} MB</dd></div>
+        <div><dt>单文件上传上限</dt><dd>{config.uploadMB === 0 ? '不限大小' : config.uploadMB + ' MB'}</dd></div>
       </dl>
     </section>
+    <ImageDedupSettings onCleanup={onCleanup} />
     <section className="settings-card">
       <div className="settings-heading"><span className="setting-icon kind-blue"><DeviceMobile size={20} weight="duotone" /></span><h2>安装到主屏幕</h2></div>
       {installed ? <p className="muted">已在独立窗口运行。</p> : !window.isSecureContext
@@ -363,11 +369,11 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
   const activeSearch = view === 'search' && search.trim() ? debounceSearch : '';
   const cardLayout = view === 'history' ? recordLayout : 'compact';
   const filtered = Boolean(type);
-  const enabled = view !== 'settings' && (view !== 'search' || Boolean(activeSearch || filtered));
+  const enabled = view !== 'settings' && view !== 'files' && (view !== 'search' || Boolean(activeSearch || filtered));
   const history = useHistory({ view, enabled, type, search: activeSearch });
   const groups = useMemo(() => timelineGroups(history.records, sort), [history.records, sort]);
   const previewRecords = useMemo(() => groups.flatMap((group) => group.records).filter(canPreviewRecord), [groups]);
-  const gallery = detail && ['detail', 'preview', 'play'].includes(detail.action) && canPreviewRecord(detail.record);
+  const gallery = view !== 'files' && detail && ['detail', 'preview', 'play'].includes(detail.action) && canPreviewRecord(detail.record);
   const galleryKey = gallery ? recordKey(detail.record) : null;
   const previewIndex = galleryKey ? previewRecords.findIndex((record) => recordKey(record) === galleryKey) : -1;
   const online = browserOnline && serverOnline;
@@ -474,16 +480,19 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
     }
     setView(item);
     setType('');
+    setFilterPosition(null);
     window.scrollTo({ top: 0 });
   }, [view]);
 
   function openFilters(event) {
+    if (view === 'settings' || view === 'files') {
+      selectView('history');
+    }
     const anchor = event.currentTarget.getBoundingClientRect();
     setFilterPosition({
       '--filter-top': Math.round(anchor.bottom + 8) + 'px',
       '--filter-right': Math.max(12, Math.round(document.documentElement.clientWidth - anchor.right)) + 'px',
     });
-    if (view === 'settings') selectView('history');
   }
 
   function changeFilter(value) {
@@ -587,7 +596,9 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
       <main className="main-content" id="content">
         {!browserOnline && <Notice>网络已断开。重新联网后可刷新记录。</Notice>}
         {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut, recordLayout, contentWidth, fullWidth }} {...install}
-          onRecordLayout={chooseRecordLayout} onContentWidth={chooseContentWidth} onFullWidth={chooseFullWidth} /> : <>
+          onCleanup={refreshStats}
+          onRecordLayout={chooseRecordLayout} onContentWidth={chooseContentWidth} onFullWidth={chooseFullWidth} />
+          : view === 'files' ? <FileManagement onOpen={openRecord} onCleanup={refreshStats} /> : <>
           {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
           {enabled && <Timeline {...{ history, groups, view, sort, onCopy, thumbnailQueue }} filtered={filtered || Boolean(activeSearch)} onToggle={toggleRecord}
             busy={pending} onOpen={openRecord} layout={cardLayout} />}

@@ -58,6 +58,10 @@ export class EncryptedStore {
     return session?.expires > now ? session : null;
   }
 
+  entries(now = Date.now()) {
+    return [...this.#sessions].filter(([, session]) => session.expires > now);
+  }
+
   save(id, session, replaces) {
     const next = new Map(this.#sessions);
     next.delete(replaces);
@@ -76,7 +80,7 @@ export class EncryptedStore {
   }
 
   prune(now = Date.now()) {
-    const next = new Map([...this.#sessions].filter(([, session]) => session.expires > now));
+    const next = new Map(this.entries(now));
     if (next.size !== this.#sessions.size) this.#commit(next);
   }
 

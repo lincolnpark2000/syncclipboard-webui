@@ -75,6 +75,7 @@ function normalizeRecord(raw) {
     created: typeof rec.createtime === 'string' ? rec.createtime : null,
     accessed: typeof rec.lastaccessed === 'string' ? rec.lastaccessed : null,
     modified: typeof rec.lastmodified === 'string' ? rec.lastmodified : null,
+    version: Number.isInteger(rec.version) ? rec.version : null,
     starred: rec.starred === true || rec.stared === true,
     pinned: rec.pinned === true,
     deleted: rec.isdeleted === true,
@@ -169,7 +170,7 @@ export class SyncClipboard {
     };
   }
 
-  async history({ page = 1, type, search, starred, sort, tag }) {
+  async history({ page = 1, type, search, starred, sort, tag, after, before }) {
     const body = new URLSearchParams({ Page: String(page) });
     if (type) body.set('Types', type);
     if (search) {
@@ -179,6 +180,8 @@ export class SyncClipboard {
     if (starred) body.set('Starred', 'true');
     if (sort === 'accessed') body.set('SortByLastAccessed', 'true');
     if (tag) body.set('Tags', JSON.stringify([tag]));
+    if (after) body.set('After', after);
+    if (before) body.set('Before', before);
     const response = await this.request('/api/history/query', { method: 'POST', body, missing: true });
     if (!response.ok) {
       await response.body?.cancel();
@@ -222,6 +225,24 @@ export class SyncClipboard {
     });
     await response.body?.cancel();
     return this.detail(ref);
+  }
+
+  async currentRecord() {
+    const current = objectKeys(await this.json('/SyncClipboard.json'));
+    const type = types.find((candidate) => candidate.toLowerCase() === String(current.type).toLowerCase());
+    if (!type && !['none', 'unknown'].includes(String(current.type).toLowerCase())) {
+      throw new ApiError(502, '无法识别服务器当前的剪贴板内容。');
+    }
+    if (!type) return null;
+    if (type === 'Text' && !current.hash && current.hasdata !== true && typeof current.text === 'string') {
+      return recordRef(type, createHash('sha256').update(current.text).digest('hex'));
+    }
+    return recordRef(type, current.hash);
+  }
+
+  async currentImage() {
+    const current = await this.currentRecord();
+    return current?.type === 'Image' ? current.hash : null;
   }
 
   async attachment(ref, inline, { media = false, range } = {}) {
