@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowSquareOut, Eye, PlayCircle } from '@phosphor-icons/react';
 import { filePreviewFormat } from '../server/preview-formats.mjs';
 import { recordUrl, request } from './api.js';
+import { decodeText, readLimited } from './preview-data.js';
 import { Notice } from './ui.jsx';
 
 const textLimit = 512 * 1024;
@@ -10,38 +11,6 @@ const playbackLimit = 32 * 1024 ** 2;
 
 export function attachmentFormat(record) {
   return record.type === 'File' && record.hasData && !record.deleted && filePreviewFormat(record.text);
-}
-
-async function readLimited(response, limit) {
-  if (!response.body || response.status === 204) throw new Error('服务器没有返回附件数据。');
-  const reader = response.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) return { chunks, truncated: false };
-      if (total + value.length > limit) {
-        chunks.push(value.subarray(0, limit - total));
-        await reader.cancel();
-        return { chunks, truncated: true };
-      }
-      chunks.push(value);
-      total += value.length;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-function decodeText(bytes, truncated) {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated });
-  } catch {
-    return new TextDecoder('gb18030').decode(bytes);
-  }
 }
 
 async function loadDocument(record, kind, signal) {

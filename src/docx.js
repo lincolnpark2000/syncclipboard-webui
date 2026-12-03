@@ -61,3 +61,17 @@ export function parseDocx(bytes) {
   }
   return { blocks, truncated };
 }
+
+export function docxThumbnail(bytes) {
+  let selected = false;
+  const entries = unzipSync(bytes, { filter: ({ name, originalSize }) => {
+    if (selected || originalSize > 192 * 1024 || !/^docProps\/thumbnail\.(?:png|jpe?g)$/i.test(name)) return false;
+    selected = true;
+    return true;
+  } });
+  const entry = Object.entries(entries)[0];
+  if (entry) return { image: new Blob([entry[1]], { type: /\.png$/i.test(entry[0]) ? 'image/png' : 'image/jpeg' }) };
+  const text = parseDocx(bytes).blocks.filter((block) => block.kind !== 'table').slice(0, 3)
+    .map((block) => block.value.slice(0, 160)).join('\n').trim();
+  return text ? { text } : null;
+}

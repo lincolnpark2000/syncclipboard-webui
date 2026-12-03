@@ -10,6 +10,7 @@ import {
   Composer, dayLabel, Detail, displaySize, kinds, RecordCard, RecordOptions, recordDate, ShareAttachment,
 } from './records.jsx';
 import { Brand, Dialog, Empty, IconButton, Login, Notice } from './ui.jsx';
+import { createThumbnailQueue } from './thumbnails.jsx';
 
 const views = {
   history: { label: '剪贴板历史', short: '历史', icon: ClockCounterClockwise },
@@ -149,7 +150,7 @@ function HistoryTail({ history }) {
   </div>;
 }
 
-function Timeline({ history, view, sort, search, type, tag, onOpen, onCopy, busy, detailed }) {
+function Timeline({ history, view, sort, search, type, tag, onOpen, onCopy, onToggle, busy, detailed, thumbnailQueue }) {
   const { records, more, busy: loading, error, page } = history;
   if (loading && page === 0) {
     return <div role="status" className="timeline-loading">
@@ -176,7 +177,7 @@ function Timeline({ history, view, sort, search, type, tag, onOpen, onCopy, busy
     {groups.map(({ label, date, records: items }) => <section key={label ?? date?.toDateString() ?? 'unknown'} className="day">
       <header className="day-heading"><h2>{label ?? dayLabel(date)}</h2></header>
       <div className={'record-grid' + (detailed ? ' record-grid-detailed' : '')}>
-        {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onCopy, detailed }}
+        {items.map((record) => <RecordCard key={recordKey(record)} {...{ record, sort, onOpen, onCopy, onToggle, detailed, thumbnailQueue }}
           busy={busy?.has(recordKey(record))} />)}
       </div>
     </section>)}
@@ -221,7 +222,7 @@ function Settings({ session, stats, config, online, onSignOut, install, installe
           onClick={() => onRecordLayout(value)}><Icon size={17} />{label}</button>)}
       </div>
       <p className="muted layout-description">{recordLayout === 'detailed'
-        ? '大图、更多文字和附件预览入口。' : '缩略图和单行摘要，一屏浏览更多记录。'}</p>
+        ? '更大的卡片缩略图、多行文字和快捷操作。' : '缩略图和单行摘要，一屏浏览更多记录。'}</p>
     </section>
     <section className="settings-card settings-connection">
       <div className="settings-heading"><span className="setting-icon kind-violet"><Globe size={20} weight="duotone" /></span><h2>服务器连接</h2></div>
@@ -289,6 +290,7 @@ function useDebounce(input) {
 
 function Workspace({ session, config, onSignOut }) {
   const [view, setView] = useState('history');
+  const [thumbnailQueue] = useState(createThumbnailQueue);
   const [recordLayout, setRecordLayout] = useState(() => {
     try {
       if (localStorage.getItem(layoutStorageKey) === 'detailed') return 'detailed';
@@ -307,6 +309,8 @@ function Workspace({ session, config, onSignOut }) {
   const [shareLink, setShareLink] = useState(null);
   const [browserOnline, setBrowserOnline] = useState(navigator.onLine);
   const [serverOnline, setServerOnline] = useState(true);
+  useEffect(() => () => thumbnailQueue.dispose(), [thumbnailQueue]);
+  useEffect(() => { thumbnailQueue.setPaused(Boolean(detail || compose)); }, [thumbnailQueue, detail, compose]);
   const debounceSearch = useDebounce(search.trim());
   const debounceTag = useDebounce(tag.trim());
   const install = useInstall();
@@ -415,6 +419,10 @@ function Workspace({ session, config, onSignOut }) {
     }
   }
 
+  function toggleRecord(record, field) {
+    update(record, { [field]: !record[field] }).catch((issue) => notify(issue.message || '修改失败', true));
+  }
+
   function donePublishing() {
     setCompose(false);
     setDetail(null);
@@ -470,7 +478,7 @@ function Workspace({ session, config, onSignOut }) {
           {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
           <Filters key={view} {...{ type, sort, tag }} tagsEnabled={session.capabilities.tags}
             onType={setType} onSort={setSort} onTag={setTag} />
-          {enabled && <Timeline {...{ history, view, sort, type, tag, onCopy }} search={activeSearch}
+          {enabled && <Timeline {...{ history, view, sort, type, tag, onCopy, thumbnailQueue }} search={activeSearch} onToggle={toggleRecord}
             busy={pending} onOpen={openRecord} detailed={view === 'history' && recordLayout === 'detailed'} />}
         </>}
       </main>

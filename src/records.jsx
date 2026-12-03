@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowClockwise, DownloadSimple, ArrowSquareOut, ClipboardText, Clock, Copy, DotsThree, Eye, File as FileIcon,
-  FileArchive, FileCode, FilePdf, FileText, Image, LinkSimple, PaperPlaneTilt, PencilSimple,
-  PushPin, ShareNetwork, Star, Tag, TextT, Trash, UploadSimple,
+  FileArchive, FileCode, FilePdf, FileText, FileVideo, Image, LinkSimple, PaperPlaneTilt, PencilSimple,
+  PlayCircle, PushPin, ShareNetwork, Star, Tag, TextT, Trash, UploadSimple, Waveform,
 } from '@phosphor-icons/react';
 import { api, json, recordText, recordUrl, request } from './api.js';
 import { AttachmentPreview, attachmentFormat } from './attachment-preview.jsx';
+import { RecordThumbnail } from './thumbnails.jsx';
 import { Dialog, IconButton, Notice } from './ui.jsx';
 
 export const kinds = {
@@ -63,13 +64,12 @@ function textPreview(record, detailed) {
   return (whole ? text : text.slice(firstLine.length).trimStart()).slice(0, detailed ? 2200 : 380);
 }
 
-function Thumbnail({ record, compact = false }) {
+function Thumbnail({ record }) {
   const [failed, setFailed] = useState(false);
   if (!record.hasData || failed) {
-    if (compact) return <Image size={22} weight="duotone" />;
     return <div className="image-missing"><Image size={27} /><span>{failed ? '预览不可用' : '无图片附件'}</span></div>;
   }
-  return <img src={recordUrl(record, 'preview')} loading="lazy" decoding="async" alt={compact ? '' : record.text || '剪贴板图片'}
+  return <img src={recordUrl(record, 'preview')} loading="lazy" decoding="async" alt={record.text || '剪贴板图片'}
     onError={() => setFailed(true)} />;
 }
 
@@ -93,7 +93,9 @@ function copyLabel(record) {
   return record.type === 'Image' ? '复制图片' : '复制分享链接';
 }
 
-export function RecordCard({ record, sort, onOpen, onCopy, busy, detailed }) {
+const thumbnailIcons = { image: Image, video: FileVideo, pdf: FilePdf, docx: FileText, text: FileText, audio: Waveform };
+
+export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, detailed, thumbnailQueue }) {
   const { label, icon: KindIcon, color } = kinds[record.type];
   const timestamp = recordDate(record, sort);
   const preview = record.type === 'Text' ? textPreview(record, detailed) : '';
@@ -101,46 +103,50 @@ export function RecordCard({ record, sort, onOpen, onCopy, busy, detailed }) {
   const labelForCopy = copyLabel(record);
   const hasImage = record.type === 'Image' && record.hasData;
   const format = detailed && attachmentFormat(record);
+  const thumbKind = hasImage ? 'image' : format?.kind;
+  const isMedia = format?.kind === 'video' || format?.kind === 'audio';
+  const canDownload = record.type !== 'Text' && record.hasData;
+  const canReadFullText = detailed && record.type === 'Text'
+    && (record.hasData || preview.length > 150 || preview.split('\n').length > 5);
+  const extension = detailed && record.type === 'File' ? /\.([a-z\d]{1,12})$/i.exec(record.text.trim())?.[1].toUpperCase() : '';
   const visibleTags = record.tags.slice(0, detailed ? 3 : 1);
   return <article className={'record-card kind-' + color}>
     <button className="record-open" type="button" onClick={() => onOpen(record)} aria-label={'打开 ' + recordTitle(record)}>
-      <span className="record-visual" aria-hidden="true">
-        {hasImage && !detailed
-          ? <Thumbnail record={record} compact />
-          : <KindIcon size={22} weight="duotone" />}
-      </span>
+      <RecordThumbnail record={record} kind={thumbKind} icon={thumbnailIcons[thumbKind] ?? KindIcon} queue={thumbnailQueue} />
       <div className="record-copy">
         <h3>{recordTitle(record)}</h3>
         {!detailed && preview && <p>{preview}</p>}
         <div className="record-meta">
-          {record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
-          {record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
+          {!detailed && record.starred && <Star className="record-star" size={12} weight="fill" aria-label="已收藏" />}
+          {!detailed && record.pinned && <PushPin size={12} weight="fill" aria-label="已置顶" />}
           {timestamp && <time dateTime={timestamp.toISOString()}>{timeFormatter.format(timestamp)}</time>}
-          {record.type !== 'Text' && <span>{[label, size].filter(Boolean).join(' · ')}</span>}
+          {record.type !== 'Text' && <span>{[extension || label, size].filter(Boolean).join(' · ')}</span>}
           {visibleTags.length > 0 && <span className="record-tag"><Tag size={12} />{visibleTags.join(' · ')}
             {record.tags.length > visibleTags.length && ' +' + (record.tags.length - visibleTags.length)}</span>}
         </div>
+        {detailed && preview && <p className="record-expanded-text">{preview}</p>}
       </div>
     </button>
-    <div className="record-actions">
+    <div className="record-actions" role="group" aria-label="记录快捷操作">
       {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={18}
         label={labelForCopy} onClick={() => onCopy(record)} />}
+      {detailed && <>
+        <IconButton icon={Star} className={record.starred ? 'record-action-star' : ''} weight={record.starred ? 'fill' : 'regular'}
+          label={record.starred ? '取消收藏' : '收藏'} aria-pressed={record.starred} disabled={busy} onClick={() => onToggle(record, 'starred')} />
+        <IconButton icon={PushPin} weight={record.pinned ? 'fill' : 'regular'}
+          label={record.pinned ? '取消置顶' : '置顶'} aria-pressed={record.pinned} disabled={busy} onClick={() => onToggle(record, 'pinned')} />
+        {format?.kind === 'pdf' && <a className="icon-button" href={recordUrl(record, 'inline')} target="_blank" rel="noopener"
+          aria-label="预览 PDF" title="预览 PDF"><Eye size={19} aria-hidden="true" /></a>}
+        {format && format.kind !== 'pdf' && <IconButton icon={isMedia ? PlayCircle : Eye}
+          label={isMedia ? '在线播放' : '在线预览'} onClick={() => onOpen(record, 'preview')} />}
+        {(hasImage || canReadFullText) && <IconButton icon={Eye}
+          label={hasImage ? '查看图片' : '查看全文'} onClick={() => onOpen(record)} />}
+        {canDownload && <a className="icon-button" href={recordUrl(record, 'download')} download
+          aria-label="下载附件" title="下载附件"><DownloadSimple size={19} aria-hidden="true" /></a>}
+      </>}
       <IconButton icon={DotsThree} size={23} label="更多操作" aria-haspopup="dialog"
         onClick={() => onOpen(record, 'options')} disabled={busy} />
     </div>
-    {detailed && hasImage && <button className="record-picture" type="button"
-      aria-label={'查看大图 ' + recordTitle(record)} onClick={() => onOpen(record)}>
-      {record.size > 12 * 1024 ** 2 ? <span className="image-missing"><Image size={24} />查看原图</span> : <Thumbnail record={record} />}
-    </button>}
-    {detailed && preview && <p className="record-expanded-text">{preview}</p>}
-    {detailed && record.type === 'Text' && (record.hasData || preview.length > 180 || preview.split('\n').length > 9) &&
-      <button className="record-preview-link" type="button" onClick={() => onOpen(record)}>查看全文</button>}
-    {format?.kind === 'pdf' && <a className="record-preview-link" href={recordUrl(record, 'inline')} target="_blank" rel="noopener">
-      <ArrowSquareOut size={16} />预览 PDF
-    </a>}
-    {format && format.kind !== 'pdf' && <button className="record-preview-link" type="button" onClick={() => onOpen(record, 'preview')}>
-      <Eye size={16} />{format.kind === 'video' || format.kind === 'audio' ? '在线播放' : '在线预览'}
-    </button>}
   </article>;
 }
 
