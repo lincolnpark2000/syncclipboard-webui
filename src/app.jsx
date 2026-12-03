@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  ArrowClockwise, ArrowDown, ArrowsOut, CaretDown, Cards, CheckCircle, ClipboardText, CloudCheck,
+  ArrowClockwise, ArrowDown, ArrowsOut, Cards, CheckCircle, ClipboardText, CloudCheck,
   CloudSlash, Database, DeviceMobile, FunnelSimple, GearSix, Globe, ListDashes, MagnifyingGlass, Monitor, Moon,
-  Palette, PaperPlaneTilt, Plus, Rows, SignOut, SquaresFour, Star, Sun, Tag, X,
+  Palette, PaperPlaneTilt, Plus, Rows, SignOut, SquaresFour, Star, Sun, X,
 } from '@phosphor-icons/react';
 import { api, copyImage, copyText, json, recordKey, recordUrl, writeClipboardText } from './api.js';
 import { attachmentFormat } from './attachment-preview.jsx';
 import { useHistory } from './history.js';
-import { imageSources } from './image-source.js';
 import { Masonry } from './masonry.jsx';
 import {
   canPreviewRecord, Composer, dayLabel, Detail, displaySize, kinds, RecordCard, RecordOptions, recordDate, ShareAttachment,
@@ -90,68 +89,25 @@ function SearchField({ search, onSearch, inputRef }) {
   </div>;
 }
 
-const defaultFilters = { type: '', source: '', tag: '', sort: 'created' };
-
-function Filters({ filters, position, onClose, onChange, onClear, active, tagsEnabled }) {
+function Filters({ type, position, onClose, onChange }) {
   return <Dialog title="筛选记录" panelClass="filter-dialog" onClose={onClose} style={position}>
     <div className="filter-form">
-      <fieldset>
-        <legend>记录类型</legend>
-        <div className="segmented filter-choices">
-          {['', 'Text', 'Image', 'File'].map((value) => {
-            const Icon = value && kinds[value].icon;
-            return <button type="button" key={value} className={filters.type === value ? 'selected' : ''}
-              aria-pressed={filters.type === value} onClick={() => onChange('type', value)}>
-              {Icon && <Icon size={16} aria-hidden="true" />}{value ? kinds[value].label : '全部'}
-            </button>;
-          })}
-        </div>
-      </fieldset>
-      {filters.type !== 'Text' && <fieldset>
-        <legend>图片来源</legend>
-        <div className="segmented filter-choices">
-          {[{ value: '', label: '不限' }, ...imageSources].map(({ value, label }) =>
-            <button type="button" key={value} className={filters.source === value ? 'selected' : ''}
-              aria-pressed={filters.source === value} onClick={() => onChange('source', value)}>{label}</button>)}
-        </div>
-        <p className="muted filter-hint">依据原文件名和已有标签识别。</p>
-      </fieldset>}
-      <div className="filter-fields">
-        {tagsEnabled && <label>
-          <span>标签</span>
-          <span className="input-with-icon tag-field">
-            <Tag size={16} aria-hidden="true" />
-            <input placeholder="输入标签" maxLength={64} value={filters.tag} onChange={(event) => onChange('tag', event.target.value)} />
-          </span>
-        </label>}
-        <label>
-          <span>排序方式</span>
-          <span className="select-field">
-            <select value={filters.sort} onChange={(event) => onChange('sort', event.target.value)}>
-              <option value="created">最新创建</option><option value="accessed">最近使用</option>
-            </select>
-            <CaretDown size={14} aria-hidden="true" />
-          </span>
-        </label>
+      <div className="segmented filter-choices" role="group" aria-label="记录类型">
+        {['', 'Text', 'Image', 'File', 'Group'].map((value) => {
+          const Icon = value && kinds[value].icon;
+          return <button type="button" key={value} className={type === value ? 'selected' : ''}
+            aria-pressed={type === value} onClick={() => onChange(value)}>
+            {Icon && <Icon size={16} aria-hidden="true" />}{value ? kinds[value].label : '全部'}
+          </button>;
+        })}
       </div>
-      {active && <div className="button-row">
-        <button type="button" className="button quiet" onClick={onClear}>清除筛选</button>
-      </div>}
     </div>
   </Dialog>;
 }
 
-function ActiveFilters({ type, source, tag, sort, onClear }) {
-  const labels = [
-    type && kinds[type].label,
-    imageSources.find(({ value }) => value === source)?.label,
-    tag.trim() && '标签 · ' + tag.trim(),
-    sort === 'accessed' && '最近使用',
-  ].filter(Boolean);
+function ActiveFilters({ type, onClear }) {
   return <div className="active-filters" role="group" aria-label="当前筛选">
-    <div className="active-filter-values">
-      {labels.map((label, index) => <span key={index}>{label}</span>)}
-    </div>
+    <div className="active-filter-values"><span>{kinds[type].label}</span></div>
     <button type="button" className="button quiet clear-filters" onClick={onClear}><X size={15} aria-hidden="true" />清除筛选</button>
   </div>;
 }
@@ -389,9 +345,9 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
     try { return localStorage.getItem(fullWidthStorageKey) === 'true'; }
     catch { return false; }
   });
-  const [filters, setFilters] = useState(defaultFilters);
+  const [type, setType] = useState('');
   const [filterPosition, setFilterPosition] = useState(null);
-  const { type, source, tag, sort } = filters;
+  const sort = 'created';
   const [search, setSearch] = useState('');
   const [stats, setStats] = useState(null);
   const [detail, setDetail] = useState(null);
@@ -405,15 +361,12 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
   useEffect(() => () => thumbnailQueue.dispose(), [thumbnailQueue]);
   useEffect(() => { thumbnailQueue.setPaused(Boolean(detail || compose)); }, [thumbnailQueue, detail, compose]);
   const debounceSearch = useDebounce(search.trim());
-  const debounceTag = useDebounce(tag.trim());
   const install = useInstall();
   const activeSearch = view === 'search' && search.trim() ? debounceSearch : '';
-  const activeTag = tag.trim() ? debounceTag : '';
   const cardLayout = view === 'history' ? recordLayout : 'compact';
-  const filtered = Boolean(type || source || activeTag);
-  const hasFilter = Boolean(type || source || tag.trim() || sort !== 'created');
+  const filtered = Boolean(type);
   const enabled = view !== 'settings' && (view !== 'search' || Boolean(activeSearch || filtered));
-  const history = useHistory({ view, enabled, type, search: activeSearch, sort, tag: activeTag, source });
+  const history = useHistory({ view, enabled, type, search: activeSearch });
   const groups = useMemo(() => timelineGroups(history.records, sort), [history.records, sort]);
   const previewRecords = useMemo(() => groups.flatMap((group) => group.records).filter(canPreviewRecord), [groups]);
   const gallery = detail && ['detail', 'preview', 'play'].includes(detail.action) && canPreviewRecord(detail.record);
@@ -522,7 +475,7 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
       return;
     }
     setView(item);
-    setFilters((current) => ({ ...defaultFilters, sort: current.sort }));
+    setType('');
     window.scrollTo({ top: 0 });
   }, [view]);
 
@@ -535,13 +488,9 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
     if (view === 'settings') selectView('history');
   }
 
-  function changeFilter(field, value) {
-    setFilters((current) => ({ ...current, [field]: value, ...(field === 'type' && value === 'Text' ? { source: '' } : {}) }));
-    window.scrollTo({ top: 0 });
-  }
-
-  function clearFilters() {
-    setFilters(defaultFilters);
+  function changeFilter(value) {
+    setType(value);
+    setFilterPosition(null);
     window.scrollTo({ top: 0 });
   }
 
@@ -571,7 +520,7 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
         if ('pinned' in changes) notify(updated.pinned ? '已置顶' : '已取消置顶');
         else if ('starred' in changes) notify(updated.starred ? '已收藏' : '已取消收藏');
         else notify('修改已保存');
-        if (((activeTag || source) && changes.tags) || (activeSearch && changes.title)) history.refresh();
+        if (activeSearch && changes.title) history.refresh();
       }
     } finally {
       setPending((current) => {
@@ -632,7 +581,7 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
 
   const onCompose = () => setCompose(true);
   const navActions = { view, online, onCompose, onChoose: selectView, onFilter: openFilters,
-    filterOpen: Boolean(filterPosition), filtered: hasFilter };
+    filterOpen: Boolean(filterPosition), filtered };
   return <div className="app" style={fullWidth ? undefined : { '--workspace-width': contentWidth + 'px' }}>
     <MobileNavigation {...navActions} />
     <div className="workspace">
@@ -642,14 +591,14 @@ function Workspace({ session, config, onSignOut, thumbnailCache }) {
         {view === 'settings' ? <Settings {...{ session, stats, config, online, onSignOut, recordLayout, contentWidth, fullWidth }} {...install}
           onRecordLayout={chooseRecordLayout} onContentWidth={chooseContentWidth} onFullWidth={chooseFullWidth} /> : <>
           {view === 'search' && <SearchField search={search} onSearch={setSearch} inputRef={searchBox} />}
-          {hasFilter && <ActiveFilters {...filters} onClear={clearFilters} />}
+          {filtered && <ActiveFilters type={type} onClear={() => changeFilter('')} />}
           {enabled && <Timeline {...{ history, groups, view, sort, onCopy, thumbnailQueue }} filtered={filtered || Boolean(activeSearch)} onToggle={toggleRecord}
             busy={pending} onOpen={openRecord} layout={cardLayout} />}
         </>}
       </main>
     </div>
-    {filterPosition && <Filters filters={filters} position={filterPosition} tagsEnabled={session.capabilities.tags}
-      onChange={changeFilter} onClear={clearFilters} active={hasFilter} onClose={() => setFilterPosition(null)} />}
+    {filterPosition && <Filters type={type} position={filterPosition}
+      onChange={changeFilter} onClose={() => setFilterPosition(null)} />}
     {detail?.action === 'options' && <RecordOptions key={recordKey(detail.record)} record={detail.record}
       capabilities={session.capabilities} onClose={() => setDetail(null)} onOpen={openRecord}
       onUpdate={update} onCopy={onCopy} onCopyLink={copyLink} />}

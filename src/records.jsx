@@ -6,7 +6,7 @@ import {
 } from '@phosphor-icons/react';
 import { api, json, recordKey, recordText, recordUrl, request } from './api.js';
 import { AttachmentPreview, attachmentFormat } from './attachment-preview.jsx';
-import { imageSource, imageSources } from './image-source.js';
+import { GroupPreview } from './group-preview.jsx';
 import { usePreviewNavigation } from './preview-navigation.js';
 import { RecordThumbnail } from './thumbnails.jsx';
 import { Dialog, IconButton, Notice } from './ui.jsx';
@@ -83,8 +83,7 @@ function FilePreview({ record }) {
     <div className="file-symbol"><Symbol size={29} weight="duotone" /></div>
     <div>
       <strong>{record.type === 'Group' ? '文件组压缩包' : (extension?.toUpperCase() ?? '文件')}</strong>
-      <span>{[record.type === 'Group' ? groupFiles(record).length + ' 个条目' : null,
-        displaySize(record.size)].filter(Boolean).join(' · ') || '大小未知'}</span>
+      <span>{displaySize(record.size) || '大小未知'}</span>
     </div>
   </div>;
 }
@@ -118,7 +117,7 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
     && (record.hasData || preview.length > 150 || preview.split('\n').length > 5);
   const extension = shortcuts && record.type === 'File' ? /\.([a-z\d]{1,12})$/i.exec(record.text.trim())?.[1].toUpperCase() : '';
   const cover = detailed && Boolean(thumbKind);
-  const overCover = waterfall && thumbKind === 'image';
+  const overCover = waterfall && cover;
   const thumbnail = <RecordThumbnail record={record} kind={thumbKind} icon={thumbnailIcons[thumbKind] ?? KindIcon}
     queue={thumbnailQueue} cover={cover} badge={extension || label} />;
   const previewVerb = hasImage ? '查看原图' : '预览';
@@ -128,14 +127,13 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
       {isMedia ? <PlayCircle size={22} weight="bold" /> : <Eye size={21} weight="bold" />}{previewVerb}
     </span>}
   </>;
-  const source = imageSources.find(({ value }) => value === imageSource(record));
-  const otherTags = source?.badge ? record.tags.filter((tag) => tag !== source.label) : record.tags;
-  const visibleTags = otherTags.slice(0, detailed ? 3 : medium ? 2 : 1);
+  const visibleTags = record.tags.slice(0, detailed ? 3 : medium ? 2 : 1);
   function open() { onOpen(record, medium && format ? 'preview' : 'detail'); }
   const coverButton = <button className="record-cover-link" type="button" aria-label={previewHeading}
     onClick={() => onOpen(record, 'preview')}>{coverContent}</button>;
-  const actions = <div className={'record-actions' + (overCover ? ' cover-actions' : '')} role="group" aria-label="记录快捷操作">
-    {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' ? LinkSimple : Copy} size={19} weight={shortcuts ? 'bold' : 'regular'}
+  const actions = <div className={'record-actions' + (waterfall ? ' waterfall-actions' : '') + (overCover ? ' cover-actions' : '')}
+    role="group" aria-label="记录快捷操作">
+    {labelForCopy && <IconButton icon={labelForCopy === '复制分享链接' && !waterfall ? LinkSimple : Copy} size={19} weight={shortcuts ? 'bold' : 'regular'}
       className="record-action-copy" label={labelForCopy}
       caption={waterfall ? (labelForCopy === '复制分享链接' ? '链接' : '复制') : undefined} onClick={() => onCopy(record)} />}
     {shortcuts && <>
@@ -149,10 +147,10 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
         aria-label="下载附件" title="下载附件"><DownloadSimple size={19} weight="bold" aria-hidden="true" />
         {detailed && <span className="icon-caption" aria-hidden="true">下载</span>}</a>}
     </>}
-    <IconButton icon={DotsThree} caption={waterfall ? '更多' : undefined} size={23} weight={shortcuts ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
+    <IconButton icon={DotsThree} className="record-action-more" caption={waterfall ? '更多' : undefined} size={23} weight={shortcuts ? 'bold' : 'regular'} label="更多操作" aria-haspopup="dialog"
       onClick={() => onOpen(record, 'options')} disabled={busy} />
   </div>;
-  return <article className={'record-card kind-' + color + (cover ? ' record-cover-card' : '')}>
+  return <article className={'record-card kind-' + color + (cover ? ' record-cover-card' : '') + (waterfall && !cover ? ' waterfall-plain' : '')}>
     {cover && (overCover ? <div className="record-cover-tools">{coverButton}{actions}</div> : coverButton)}
     {medium && <button className="record-medium-media" type="button" onClick={open}
       aria-label={thumbKind ? previewHeading : '查看 ' + title}>{thumbnail}</button>}
@@ -167,10 +165,9 @@ export function RecordCard({ record, sort, onOpen, onCopy, onToggle, busy, layou
           {timestamp && <time dateTime={timestamp.toISOString()}>
             {waterfall && dateFormatter.format(timestamp) + ' '}{timeFormatter.format(timestamp)}
           </time>}
-          {source?.badge && <span className={'record-source source-' + source.value}>{source.badge}</span>}
           {record.type !== 'Text' && <span>{[cover ? '' : extension || label, size].filter(Boolean).join(' · ')}</span>}
           {visibleTags.length > 0 && <span className="record-tag"><Tag size={12} />{visibleTags.join(' · ')}
-            {otherTags.length > visibleTags.length && ' +' + (otherTags.length - visibleTags.length)}</span>}
+            {record.tags.length > visibleTags.length && ' +' + (record.tags.length - visibleTags.length)}</span>}
         </div>
         {medium && preview && <p>{preview}</p>}
         {detailed && preview && <p className="record-expanded-text">{preview}</p>}
@@ -404,11 +401,10 @@ function DetailContent({
       </>}
       {showPreview && record.type === 'Image' && !record.deleted && <div className="detail-image"><Thumbnail record={record} /></div>}
       {showPreview && !['Text', 'Image'].includes(record.type) && <FilePreview record={record} />}
-      {showPreview && <AttachmentPreview record={record} cacheScope={cacheScope} autoPlay={autoPlay}
-        startOpen={initialAction === 'preview' || autoPlay} />}
-      {showPreview && record.type === 'Group' && <ul className="group-files" aria-label="文件组内容">
-        {groupFiles(record).map((name, index) => <li key={index}><FileIcon size={16} />{name}</li>)}
-      </ul>}
+      {showPreview && (record.type === 'Group'
+        ? <GroupPreview record={record} savedNames={groupFiles(record)} />
+        : <AttachmentPreview record={record} cacheScope={cacheScope} autoPlay={autoPlay}
+          startOpen={initialAction === 'preview' || autoPlay} />)}
       {editing && <form className="edit-form" onSubmit={(event) => {
         event.preventDefault();
         const values = [...new Set(tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean))];

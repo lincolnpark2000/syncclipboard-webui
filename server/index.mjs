@@ -170,7 +170,7 @@ function queryInput(query, capabilities) {
   const search = query.get('q')?.trim();
   if (search?.length > 300) throw new ApiError(400, '搜索关键词过长。');
   const type = query.get('type');
-  if (type && !['Text', 'Image', 'File'].includes(type)) throw new ApiError(400, '类型筛选无效。');
+  if (type && !['Text', 'Image', 'File', 'Group'].includes(type)) throw new ApiError(400, '类型筛选无效。');
   const tag = capabilities.tags ? query.get('tag') : null;
   if (tag?.length > 64) throw new ApiError(400, '标签过长。');
   return { page, search, type, tag, starred: query.get('starred') === 'true', sort: query.get('sort') };
@@ -245,12 +245,17 @@ function attachmentFilename(disposition) {
   return plain?.[1] ?? plain?.[2]?.trim();
 }
 
-async function sendFilePreview(req, res, client, ref) {
-  if (ref.type !== 'File') throw new ApiError(415, '此记录没有可在线预览的文件。');
+function attachmentRange(req) {
   const range = req.headers.range;
   if (range && (!/^bytes=\d{0,15}-\d{0,15}$/.test(range) || range === 'bytes=-')) {
     throw new ApiError(416, '字节范围无效。');
   }
+  return range;
+}
+
+async function sendFilePreview(req, res, client, ref) {
+  if (ref.type !== 'File') throw new ApiError(415, '此记录没有可在线预览的文件。');
+  const range = attachmentRange(req);
   const upstream = await client.attachment(ref, false, { media: true, range });
   const contentRange = upstream.headers.get('content-range');
   if (upstream.status === 416) {
@@ -371,7 +376,14 @@ async function api(req, res, url, signal) {
       return sendFilePreview(req, res, client, ref);
     }
     if (['download', 'data', 'preview'].includes(action) && method === 'GET') {
-      return sendAttachment(res, await client.attachment(ref, action === 'preview'), action);
+      const range = type === 'Group' && action === 'data' ? attachmentRange(req) : undefined;
+      const result = await client.attachment(ref, action === 'preview', { range, media: Boolean(range) });
+      if (range && [206, 416].includes(result.status)) {
+        const contentRange = result.headers.get('content-range');
+        if (contentRange) res.setHeader('Content-Range', contentRange);
+        res.statusCode = result.status;
+      }
+      return sendAttachment(res, result, action);
     }
   }
   throw new ApiError(404, '此页面不存在。');

@@ -171,7 +171,7 @@ export class SyncClipboard {
 
   async history({ page = 1, type, search, starred, sort, tag }) {
     const body = new URLSearchParams({ Page: String(page) });
-    if (type) body.set('Types', type === 'File' ? 'FileAndGroup' : type);
+    if (type) body.set('Types', type);
     if (search) {
       body.set('SearchText', search);
       body.set('SearchTitles', 'true');

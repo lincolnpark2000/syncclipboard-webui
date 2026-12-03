@@ -12,13 +12,24 @@ test('online file previews keep authorization and preserve upstream media byte r
   const directory = await mkdtemp(join(tmpdir(), 'syncclip-preview-test-'));
   const media = 'A'.repeat(64);
   const unsafe = 'B'.repeat(64);
+  const group = 'C'.repeat(64);
   const file = Buffer.from('0123456789');
   const authorized = 'Basic ' + Buffer.from('test-user:test-password').toString('base64');
   let honorsRange = true;
   let rangeEncoding;
-  const upstream = createServer((req, res) => {
+  const queriedTypes = [];
+  const upstream = createServer(async (req, res) => {
     if (req.headers.authorization !== authorized) return res.writeHead(401).end();
-    if (req.url === '/api/history/query') return res.end('[]');
+    if (req.url === '/api/history/query') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      queriedTypes.push(new URLSearchParams(Buffer.concat(chunks).toString()).get('Types'));
+      return res.end('[]');
+    }
+    if (req.url === '/api/history/Group-' + group + '/data' && req.headers.range === 'bytes=-3') {
+      return res.writeHead(206, { 'Content-Type': 'application/zip', 'Content-Range': 'bytes 7-9/10', 'Content-Length': 3 })
+        .end(file.subarray(7));
+    }
     if (req.url === '/api/history/File-' + unsafe + '/data') {
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<script>active content</script>');
     }
@@ -54,6 +65,16 @@ test('online file previews keep authorization and preserve upstream media byte r
     });
     assert.equal(login.status, 200);
     const cookie = login.headers.get('set-cookie').split(';')[0];
+    for (const type of ['File', 'Group']) {
+      assert.equal((await fetch(base + '/api/history?type=' + type, { headers: { Cookie: cookie } })).status, 200);
+      assert.equal(queriedTypes.at(-1), type);
+    }
+    const groupData = base + '/api/history/Group/' + group + '/data';
+    const directoryTail = await fetch(groupData, { headers: { Cookie: cookie, Range: 'bytes=-3' } });
+    assert.equal(directoryTail.status, 206);
+    assert.equal(directoryTail.headers.get('content-range'), 'bytes 7-9/10');
+    assert.equal(await directoryTail.text(), '789');
+    assert.equal((await fetch(groupData, { headers: { Range: 'bytes=-3' } })).status, 401);
     const { thumbnailScope } = (await login.json()).session;
     const headers = { Cookie: cookie, Range: 'bytes=2-5' };
     const playback = prefix + media + '/inline?playback=' + thumbnailScope;
